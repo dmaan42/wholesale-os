@@ -8,9 +8,11 @@ import {
   getProfile,
   updateElevenLabsKeys,
   updateBatchDataKey,
+  updateResendSettings,
   getSkipTraceUsageThisMonth,
   elevenLabsConnected,
   batchdataConnected,
+  resendConnected,
   hasActiveAccess,
   type Profile,
 } from "@/lib/db";
@@ -59,6 +61,14 @@ export default function SettingsPage() {
   const [batchSaving, setBatchSaving] = useState(false);
   const [usage, setUsage] = useState<{ traces: number; costCents: number } | null>(null);
 
+  // Resend (bulk email) form state
+  const [resendKey, setResendKey] = useState("");
+  const [resendFromEmail, setResendFromEmail] = useState("");
+  const [resendFromName, setResendFromName] = useState("");
+  const [businessAddress, setBusinessAddress] = useState("");
+  const [resendMsg, setResendMsg] = useState("");
+  const [resendSaving, setResendSaving] = useState(false);
+
   useEffect(() => {
     if (!loading && !user) {
       router.push("/login");
@@ -80,6 +90,10 @@ export default function SettingsPage() {
           setAgentId(p?.elevenLabsAgentId ?? "");
           setPhoneNumberId(p?.elevenLabsPhoneNumberId ?? "");
           setBatchKey(p?.batchdataApiKey ?? "");
+          setResendKey(p?.resendApiKey ?? "");
+          setResendFromEmail(p?.resendFromEmail ?? "");
+          setResendFromName(p?.resendFromName ?? "");
+          setBusinessAddress(p?.businessAddress ?? "");
         })
         .catch(() => {});
       getSkipTraceUsageThisMonth().then(setUsage).catch(() => {});
@@ -103,6 +117,7 @@ export default function SettingsPage() {
 
   const connected = elevenLabsConnected(profile);
   const batchConnected = batchdataConnected(profile);
+  const emailConnected = resendConnected(profile);
   const access = hasActiveAccess(profile);
 
   const startCheckout = async () => {
@@ -180,6 +195,57 @@ export default function SettingsPage() {
       setBatchMsg(e.message || "Disconnect failed");
     } finally {
       setBatchSaving(false);
+    }
+  };
+
+  const saveResend = async () => {
+    setResendMsg("");
+    if (!resendKey.trim()) {
+      setResendMsg("Paste your Resend API key first.");
+      return;
+    }
+    if (!resendFromEmail.trim() || !resendFromEmail.includes("@")) {
+      setResendMsg("Add the email address you'll send from (use an address on your verified Resend domain).");
+      return;
+    }
+    if (!businessAddress.trim()) {
+      setResendMsg("Add your business address — the law requires it in every email footer.");
+      return;
+    }
+    setResendSaving(true);
+    try {
+      await updateResendSettings({
+        apiKey: resendKey.trim(),
+        fromEmail: resendFromEmail.trim(),
+        fromName: resendFromName.trim() || null,
+        businessAddress: businessAddress.trim(),
+      });
+      const p = await getProfile();
+      setProfile(p);
+      setResendMsg("✓ Resend account connected. You can send email campaigns now.");
+    } catch (e: any) {
+      setResendMsg(e.message || "Save failed");
+    } finally {
+      setResendSaving(false);
+    }
+  };
+
+  const disconnectResend = async () => {
+    if (!window.confirm("Disconnect your Resend account? Email campaigns will stop working until you reconnect.")) return;
+    setResendSaving(true);
+    try {
+      await updateResendSettings({ apiKey: null, fromEmail: null, fromName: null, businessAddress: null });
+      setResendKey("");
+      setResendFromEmail("");
+      setResendFromName("");
+      setBusinessAddress("");
+      const p = await getProfile();
+      setProfile(p);
+      setResendMsg("Resend account disconnected.");
+    } catch (e: any) {
+      setResendMsg(e.message || "Disconnect failed");
+    } finally {
+      setResendSaving(false);
     }
   };
 
@@ -401,6 +467,95 @@ export default function SettingsPage() {
               New to BatchData? Sign up at batchdata.com, grab an API key, then
               paste it above. Each skip trace bills your BatchData account
               per matched record.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <span className="text-xl">📧</span>
+              <h2 className="text-lg font-semibold">Email (Resend)</h2>
+            </div>
+            <p className="mb-4 text-sm text-slate-400">
+              Connect your own Resend account to send bulk email campaigns to
+              your leads. Sending is billed to{" "}
+              <span className="font-semibold text-white">your</span> Resend
+              account — never shared with other users.{" "}
+              <span
+                className={`font-semibold ${emailConnected ? "text-emerald-400" : "text-amber-400"}`}
+              >
+                {emailConnected ? "● Connected" : "○ Not connected"}
+              </span>
+            </p>
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs text-slate-500">Resend API key</label>
+                <input
+                  type="password"
+                  value={resendKey}
+                  onChange={(e) => setResendKey(e.target.value)}
+                  placeholder="API key from resend.com dashboard"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs text-slate-500">Send-from email</label>
+                  <input
+                    type="email"
+                    value={resendFromEmail}
+                    onChange={(e) => setResendFromEmail(e.target.value)}
+                    placeholder="you@yourdomain.com"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-500">Send-from name (optional)</label>
+                  <input
+                    type="text"
+                    value={resendFromName}
+                    onChange={(e) => setResendFromName(e.target.value)}
+                    placeholder="Your Name or Company"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-slate-500">
+                  Business address (required by law in every email footer)
+                </label>
+                <input
+                  type="text"
+                  value={businessAddress}
+                  onChange={(e) => setBusinessAddress(e.target.value)}
+                  placeholder="123 Main St, City, ST 12345"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+            {resendMsg && <p className="mt-3 text-sm text-slate-300">{resendMsg}</p>}
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={saveResend}
+                disabled={resendSaving}
+                className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {resendSaving ? "Saving…" : emailConnected ? "Update connection" : "Connect Resend"}
+              </button>
+              {emailConnected && (
+                <button
+                  onClick={disconnectResend}
+                  disabled={resendSaving}
+                  className="rounded-lg border border-red-500/40 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              New to Resend? Sign up at resend.com, verify your domain (add
+              their DNS records), then create an API key and paste it above.
+              Every email includes your business address and an unsubscribe
+              link automatically.
             </p>
           </div>
 

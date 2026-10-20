@@ -448,6 +448,10 @@ export interface Profile {
   elevenLabsAgentId: string | null;
   elevenLabsPhoneNumberId: string | null;
   batchdataApiKey: string | null;
+  resendApiKey: string | null;
+  resendFromEmail: string | null;
+  resendFromName: string | null;
+  businessAddress: string | null;
   createdAt: string;
 }
 
@@ -463,6 +467,10 @@ interface ProfileRow {
   elevenlabs_agent_id: string | null;
   elevenlabs_phone_number_id: string | null;
   batchdata_api_key: string | null;
+  resend_api_key: string | null;
+  resend_from_email: string | null;
+  resend_from_name: string | null;
+  business_address: string | null;
   created_at: string;
 }
 
@@ -479,6 +487,10 @@ function toProfile(r: ProfileRow): Profile {
     elevenLabsAgentId: (r as any).elevenlabs_agent_id ?? null,
     elevenLabsPhoneNumberId: (r as any).elevenlabs_phone_number_id ?? null,
     batchdataApiKey: r.batchdata_api_key,
+    resendApiKey: (r as any).resend_api_key ?? null,
+    resendFromEmail: (r as any).resend_from_email ?? null,
+    resendFromName: (r as any).resend_from_name ?? null,
+    businessAddress: (r as any).business_address ?? null,
     createdAt: r.created_at,
   };
 }
@@ -575,6 +587,30 @@ export async function updateBatchDataKey(
 
 export function batchdataConnected(profile: Profile | null): boolean {
   return !!profile?.batchdataApiKey;
+}
+
+/** Save the user's own Resend email settings (key, from address, business address). */
+export async function updateResendSettings(settings: {
+  apiKey?: string | null;
+  fromEmail?: string | null;
+  fromName?: string | null;
+  businessAddress?: string | null;
+}): Promise<void> {
+  const userId = await requireUserId();
+  const row: Record<string, string | null> = {};
+  if (settings.apiKey !== undefined) row.resend_api_key = settings.apiKey || null;
+  if (settings.fromEmail !== undefined)
+    row.resend_from_email = settings.fromEmail || null;
+  if (settings.fromName !== undefined)
+    row.resend_from_name = settings.fromName || null;
+  if (settings.businessAddress !== undefined)
+    row.business_address = settings.businessAddress || null;
+  const { error } = await sb().from("profiles").update(row).eq("id", userId);
+  if (error) dbError("Failed to save Resend settings", error);
+}
+
+export function resendConnected(profile: Profile | null): boolean {
+  return !!profile?.resendApiKey;
 }
 
 export interface SkipTraceUsage {
