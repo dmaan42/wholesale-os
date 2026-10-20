@@ -29,6 +29,11 @@ interface LeadRow {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  photo_urls: string[] | null;
+  tags: string[] | null;
+  latitude: number | string | null;
+  longitude: number | string | null;
+  captured_at: string | null;
 }
 
 interface BuyerRow {
@@ -63,6 +68,11 @@ function toLead(r: LeadRow): Lead {
     notes: r.notes ?? "",
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    photoUrls: r.photo_urls ?? [],
+    tags: r.tags ?? [],
+    latitude: r.latitude == null ? null : Number(r.latitude),
+    longitude: r.longitude == null ? null : Number(r.longitude),
+    capturedAt: r.captured_at,
   };
 }
 
