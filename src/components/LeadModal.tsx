@@ -18,6 +18,39 @@ interface TracePerson {
   emails: string[];
 }
 
+interface CompItem {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  salePrice: number;
+  saleDate: string | null;
+  beds: number | null;
+  baths: number | null;
+  sqft: number | null;
+  yearBuilt: number | null;
+  distanceMiles: number | null;
+  pricePerSqft: number | null;
+}
+
+interface CompsData {
+  subject: {
+    street: string;
+    city: string;
+    state: string;
+    zip: string;
+    beds: number | null;
+    baths: number | null;
+    sqft: number | null;
+    yearBuilt: number | null;
+    propertyType: string | null;
+    estimatedValue: number | null;
+  };
+  comps: CompItem[];
+  arv: { average: number; median: number; sqftBased: number | null; count: number };
+  billedRecords: number;
+}
+
 interface Props {
   lead: Lead | null;
   open: boolean;
@@ -34,6 +67,9 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
   const [tracing, setTracing] = useState(false);
   const [traceMsg, setTraceMsg] = useState("");
   const [tracePersons, setTracePersons] = useState<TracePerson[]>([]);
+  const [compsLoading, setCompsLoading] = useState(false);
+  const [compsMsg, setCompsMsg] = useState("");
+  const [compsData, setCompsData] = useState<CompsData | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { session } = useAuth();
 
@@ -43,6 +79,8 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
       setCallMsg("");
       setTraceMsg("");
       setTracePersons([]);
+      setCompsMsg("");
+      setCompsData(null);
       setConfirmDelete(false);
       getCallLogs(lead.id).then(setCallLogs).catch(() => {});
     }
@@ -120,6 +158,53 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
   const useTracePhone = (num: string) => {
     setForm((prev) => ({ ...prev, phone: num }));
     setTraceMsg(`📱 ${num} set as lead phone — hit Save Changes to keep it.`);
+  };
+
+  const handleGetComps = async () => {
+    if (!lead) return;
+    const street = (form.address || "").trim();
+    const city = (form.city || "").trim();
+    const state = (form.state || "").trim();
+    if (!street || !city || !state) {
+      setCompsMsg("Add the property address, city, and state first.");
+      return;
+    }
+    setCompsLoading(true);
+    setCompsMsg("");
+    setCompsData(null);
+    try {
+      const res = await fetch("/api/comps", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          street,
+          city,
+          state,
+          zip: (form.zip || "").trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Comps lookup failed");
+      setCompsData(data);
+      if (data.comps.length === 0) {
+        setCompsMsg("No comparable sales found nearby — try widening the search.");
+      }
+    } catch (e: any) {
+      setCompsMsg(e.message || "Comps lookup failed");
+    } finally {
+      setCompsLoading(false);
+    }
+  };
+
+  const useCompsArv = () => {
+    if (!compsData) return;
+    setForm((prev) => ({ ...prev, arv: compsData.arv.average }));
+    setCompsMsg(`💰 ARV set to $${compsData.arv.average.toLocaleString()} — hit Save Changes to keep it.`);
   };
 
   if (!open || !lead) return null;
@@ -279,6 +364,77 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
             />
           </div>
 
+          {compsMsg && (
+            <p className="text-xs text-slate-400">{compsMsg}</p>
+          )}
+          {compsData && compsData.comps.length > 0 && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <label className="block text-xs font-medium text-slate-400">
+                  Comparable Sales ({compsData.comps.length})
+                </label>
+                <button
+                  onClick={useCompsArv}
+                  className="rounded bg-emerald-600/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 hover:bg-emerald-600/40"
+                >
+                  Use ${compsData.arv.average.toLocaleString()} as ARV
+                </button>
+              </div>
+              <div className="mb-2 rounded-lg border border-emerald-800/50 bg-emerald-950/30 px-3 py-2">
+                <p className="text-sm font-semibold text-emerald-300">
+                  ARV ${compsData.arv.average.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Median ${compsData.arv.median.toLocaleString()}
+                  {compsData.arv.sqftBased !== null &&
+                    ` · $/sqft based $${compsData.arv.sqftBased.toLocaleString()}`}
+                  {" "}· from {compsData.arv.count} sold{" "}
+                  {compsData.arv.count === 1 ? "comp" : "comps"}
+                </p>
+                {compsData.subject.beds !== null && (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Subject: {compsData.subject.beds}bd
+                    {compsData.subject.baths !== null && `/${compsData.subject.baths}ba`}
+                    {compsData.subject.sqft !== null &&
+                      ` · ${compsData.subject.sqft.toLocaleString()} sqft`}
+                    {compsData.subject.yearBuilt !== null &&
+                      ` · built ${compsData.subject.yearBuilt}`}
+                  </p>
+                )}
+              </div>
+              <div className="max-h-56 space-y-2 overflow-y-auto">
+                {compsData.comps.map((c, i) => (
+                  <div
+                    key={i}
+                    className="rounded-lg border border-slate-800 bg-slate-800/50 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-200">
+                        {c.street}, {c.city}, {c.state} {c.zip}
+                      </span>
+                      <span className="shrink-0 font-semibold text-emerald-400">
+                        ${c.salePrice.toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-slate-500">
+                      {c.saleDate
+                        ? new Date(c.saleDate).toLocaleDateString()
+                        : "Date unknown"}
+                      {c.beds !== null && ` · ${c.beds}bd`}
+                      {c.baths !== null && `/${c.baths}ba`}
+                      {c.sqft !== null && ` · ${c.sqft.toLocaleString()} sqft`}
+                      {c.distanceMiles !== null && ` · ${c.distanceMiles} mi`}
+                      {c.pricePerSqft !== null && ` · $${c.pricePerSqft}/sqft`}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] text-slate-600">
+                Powered by your BatchData account.
+              </p>
+            </div>
+          )}
+
           {traceMsg && (
             <p className="text-xs text-slate-400">{traceMsg}</p>
           )}
@@ -401,6 +557,13 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
               className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-60"
             >
               {tracing ? "Tracing…" : "🔍 Skip Trace"}
+            </button>
+            <button
+              onClick={handleGetComps}
+              disabled={compsLoading}
+              className="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-60"
+            >
+              {compsLoading ? "Finding…" : "🏠 Get Comps"}
             </button>
           </div>
           <div className="flex gap-2">

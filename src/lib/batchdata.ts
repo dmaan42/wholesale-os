@@ -237,7 +237,331 @@ export function firstCallablePhone(result: SkipTraceResult): string | null {
   return null;
 }
 
-// ==================== Property Search ====================
+// ==================== Comps ====================
+
+/** Subject property details resolved from BatchData for comp matching. */
+export interface CompSubject {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  beds: number | null;
+  baths: number | null;
+  sqft: number | null;
+  yearBuilt: number | null;
+  propertyType: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  estimatedValue: number | null;
+}
+
+/** A single comparable sold property. */
+export interface Comp {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  salePrice: number;
+  saleDate: string | null;
+  beds: number | null;
+  baths: number | null;
+  sqft: number | null;
+  yearBuilt: number | null;
+  /** Miles from the subject property (null when coordinates unavailable). */
+  distanceMiles: number | null;
+  pricePerSqft: number | null;
+}
+
+export interface CompsArv {
+  /** Average of comp sale prices. */
+  average: number;
+  /** Median of comp sale prices. */
+  median: number;
+  /** Average $/sqft across comps × subject sqft (null when sqft unknown). */
+  sqftBased: number | null;
+  count: number;
+}
+
+export interface CompsResult {
+  subject: CompSubject;
+  comps: Comp[];
+  arv: CompsArv;
+  /** Total BatchData records billed for this request. */
+  billedRecords: number;
+}
+
+export interface GetCompsInput {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  /** Search radius in miles. Default 1. */
+  radiusMiles?: number;
+  /** Only sales within this many months. Default 12. */
+  monthsBack?: number;
+  /** Max comps to return. Default 10. */
+  maxComps?: number;
+}
+
+function toNum(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function toLatLng(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Great-circle distance in miles between two lat/lng points. */
+function haversineMiles(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const R = 3958.8; // Earth radius in miles
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function rawAddress(raw: any) {
+  return raw?.address ?? {};
+}
+
+function extractSubject(raw: any, fallback: GetCompsInput): CompSubject {
+  const address = rawAddress(raw);
+  const building = raw?.building ?? {};
+  const general = raw?.general ?? {};
+  const valuation = raw?.valuation ?? {};
+  return {
+    street: String(address.street ?? fallback.street),
+    city: String(address.city ?? fallback.city),
+    state: String(address.state ?? fallback.state),
+    zip: String(address.zip ?? fallback.zip),
+    beds: toNum(building.bedroomCount),
+    baths: toNum(building.bathroomCount ?? building.calculatedBathroomCount),
+    sqft: toNum(building.livingAreaSquareFeet ?? building.totalBuildingAreaSquareFeet),
+    yearBuilt: toNum(building.yearBuilt),
+    propertyType:
+      (general.propertyTypeDetail as string | undefined) ??
+      (general.propertyTypeCategory as string | undefined) ??
+      null,
+    latitude: toLatLng(address.latitude ?? address.lat),
+    longitude: toLatLng(address.longitude ?? address.lng ?? address.lon),
+    estimatedValue: toNum(valuation.estimatedValue),
+  };
+}
+
+function extractComp(raw: any, subject: CompSubject): Comp | null {
+  const address = rawAddress(raw);
+  const building = raw?.building ?? {};
+  const sale = raw?.sale ?? {};
+  const listing = raw?.listing ?? {};
+
+  const salePrice =
+    toNum(sale.lastSalePrice) ??
+    toNum(listing.soldPrice) ??
+    toNum(sale.lastSaleAmount);
+  if (salePrice === null) return null;
+
+  const saleDate =
+    (sale.lastSaleDate as string | undefined) ??
+    (listing.soldDate as string | undefined) ??
+    null;
+
+  const lat = toLatLng(address.latitude ?? address.lat);
+  const lng = toLatLng(address.longitude ?? address.lng ?? address.lon);
+  const distanceMiles =
+    subject.latitude !== null &&
+    subject.longitude !== null &&
+    lat !== null &&
+    lng !== null
+      ? Math.round(haversineMiles(subject.latitude, subject.longitude, lat, lng) * 10) / 10
+      : null;
+
+  const sqft = toNum(
+    building.livingAreaSquareFeet ?? building.totalBuildingAreaSquareFeet
+  );
+
+  return {
+    street: String(address.street ?? ""),
+    city: String(address.city ?? ""),
+    state: String(address.state ?? ""),
+    zip: String(address.zip ?? ""),
+    salePrice,
+    saleDate,
+    beds: toNum(building.bedroomCount),
+    baths: toNum(building.bathroomCount ?? building.calculatedBathroomCount),
+    sqft,
+    yearBuilt: toNum(building.yearBuilt),
+    distanceMiles,
+    pricePerSqft:
+      sqft !== null ? Math.round((salePrice / sqft) * 100) / 100 : null,
+  };
+}
+
+/**
+ * Find comparable sold properties for a subject address and estimate ARV.
+ *
+ * Two BatchData calls: (1) resolve the subject property for its
+ * beds/baths/sqft/coordinates, (2) pull recent sold properties in the
+ * same ZIP/city and filter to true comparables locally (distance via
+ * haversine, size similarity). Local filtering is used instead of the
+ * undocumented geoLocationDistance filter shape so behavior is
+ * deterministic.
+ *
+ * Each returned property record is billable on the user's BatchData
+ * account: 1 for the subject lookup + up to `take` for the comp pull.
+ */
+export async function getComps(
+  creds: BatchDataCreds,
+  input: GetCompsInput
+): Promise<CompsResult> {
+  const radiusMiles = Math.min(Math.max(Number(input.radiusMiles) || 1, 0.25), 10);
+  const monthsBack = Math.min(Math.max(Number(input.monthsBack) || 12, 1), 36);
+  const maxComps = Math.min(Math.max(Number(input.maxComps) || 10, 3), 20);
+
+  // 1) Resolve the subject property.
+  const subjectCriteria: PropertySearchCriteria = {
+    address: {
+      street: { equals: input.street.trim() },
+      city: { equals: input.city.trim() },
+      state: { equals: input.state.trim().toUpperCase() },
+      ...(input.zip.trim() ? { zip: { equals: input.zip.trim() } } : {}),
+    },
+  };
+  let subjectRaw: any | null = null;
+  let billed = 0;
+  const subjectRes = await searchProperties(creds, subjectCriteria, { take: 1 });
+  billed += Math.max(subjectRes.resultCount, 1);
+  subjectRaw = subjectRes.properties[0] ?? null;
+
+  // Fallback: looser street match when the exact address doesn't hit.
+  if (!subjectRaw) {
+    const loose = await searchProperties(
+      creds,
+      {
+        address: {
+          street: { contains: input.street.trim() },
+          city: { equals: input.city.trim() },
+          state: { equals: input.state.trim().toUpperCase() },
+        },
+      },
+      { take: 5 }
+    );
+    billed += Math.max(loose.resultCount, 1);
+    subjectRaw =
+      loose.properties.find((p: any) => {
+        const z = String(rawAddress(p).zip ?? "");
+        return !input.zip.trim() || z.startsWith(input.zip.trim().slice(0, 5));
+      }) ?? null;
+  }
+  if (!subjectRaw) {
+    throw new Error(
+      "Couldn't find that property in the BatchData database — double-check the address."
+    );
+  }
+  const subject = extractSubject(subjectRaw, input);
+
+  // 2) Pull recent sold properties in the same area.
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - monthsBack);
+  const compCriteria: PropertySearchCriteria = {
+    address: {
+      city: { equals: subject.city },
+      state: { equals: subject.state },
+      ...(subject.zip ? { zip: { equals: subject.zip } } : {}),
+    },
+    listing: { status: { equals: "Sold" } },
+    sale: { lastSaleDate: { minDate: cutoff.toISOString().slice(0, 10) } },
+    ...(subject.propertyType
+      ? { general: { propertyTypeDetail: { equals: subject.propertyType } } }
+      : {}),
+  };
+  const compRes = await searchProperties(creds, compCriteria, {
+    take: 100,
+    sort: { "sale.lastSaleDate": "desc" },
+  });
+  billed += compRes.resultCount;
+
+  // 3) Filter to true comparables.
+  const subjectKey = `${subject.street.toLowerCase()}|${subject.zip}`;
+  const candidates: Comp[] = [];
+  for (const raw of compRes.properties) {
+    const comp = extractComp(raw, subject);
+    if (!comp) continue;
+    // Exclude the subject property itself.
+    const key = `${comp.street.toLowerCase()}|${comp.zip}`;
+    if (key === subjectKey) continue;
+    // Distance gate (skipped when coordinates are unavailable).
+    if (comp.distanceMiles !== null && comp.distanceMiles > radiusMiles) continue;
+    // Size similarity gates (skipped when a side is unknown).
+    if (
+      subject.beds !== null &&
+      comp.beds !== null &&
+      Math.abs(comp.beds - subject.beds) > 1
+    )
+      continue;
+    if (
+      subject.baths !== null &&
+      comp.baths !== null &&
+      Math.abs(comp.baths - subject.baths) > 1
+    )
+      continue;
+    if (
+      subject.sqft !== null &&
+      comp.sqft !== null &&
+      Math.abs(comp.sqft - subject.sqft) / subject.sqft > 0.25
+    )
+      continue;
+    candidates.push(comp);
+  }
+
+  // Nearest first; when distances are unknown keep recency order.
+  candidates.sort((a, b) => {
+    if (a.distanceMiles !== null && b.distanceMiles !== null)
+      return a.distanceMiles - b.distanceMiles;
+    return 0;
+  });
+  const comps = candidates.slice(0, maxComps);
+
+  // 4) ARV math.
+  const prices = comps.map((c) => c.salePrice).sort((a, b) => a - b);
+  const average =
+    prices.length > 0
+      ? Math.round(prices.reduce((s, p) => s + p, 0) / prices.length)
+      : 0;
+  const median =
+    prices.length > 0
+      ? prices.length % 2 === 1
+        ? prices[Math.floor(prices.length / 2)]
+        : Math.round((prices[prices.length / 2 - 1] + prices[prices.length / 2]) / 2)
+      : 0;
+  const ppsqft = comps
+    .map((c) => c.pricePerSqft)
+    .filter((v): v is number => v !== null);
+  const avgPpsqft =
+    ppsqft.length > 0
+      ? ppsqft.reduce((s, v) => s + v, 0) / ppsqft.length
+      : null;
+  const sqftBased =
+    avgPpsqft !== null && subject.sqft !== null
+      ? Math.round(avgPpsqft * subject.sqft)
+      : null;
+
+  return {
+    subject,
+    comps,
+    arv: { average, median, sqftBased, count: comps.length },
+    billedRecords: billed,
+  };
+}
 
 /** String operators accepted by BatchData search filters. */
 export interface StringFilter {
@@ -267,6 +591,7 @@ export interface PropertySearchCriteria {
   quickLists?: string[];
   orQuickLists?: string[];
   address?: {
+    street?: StringFilter;
     zip?: StringFilter;
     city?: StringFilter;
     state?: StringFilter;
