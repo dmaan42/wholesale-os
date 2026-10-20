@@ -11,6 +11,7 @@ const navItems = [
   { href: "/leads", label: "Leads", icon: "👥" },
   { href: "/campaigns", label: "Campaigns", icon: "📞" },
   { href: "/email", label: "Email", icon: "📧" },
+  { href: "/sms", label: "SMS", icon: "📱" },
   { href: "/mail", label: "Direct Mail", icon: "📬" },
   { href: "/call-history", label: "Call History", icon: "🎙️" },
   { href: "/analyzer", label: "Deal Analyzer", icon: "🧮" },

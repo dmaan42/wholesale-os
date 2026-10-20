@@ -10,11 +10,13 @@ import {
   updateBatchDataKey,
   updateResendSettings,
   updateLobKey,
+  updateTwilioSmsSettings,
   getSkipTraceUsageThisMonth,
   elevenLabsConnected,
   batchdataConnected,
   resendConnected,
   lobConnected,
+  twilioSmsConnected,
   hasActiveAccess,
   type Profile,
 } from "@/lib/db";
@@ -76,6 +78,13 @@ export default function SettingsPage() {
   const [lobMsg, setLobMsg] = useState("");
   const [lobSaving, setLobSaving] = useState(false);
 
+  // Twilio (SMS) form state
+  const [twilioSid, setTwilioSid] = useState("");
+  const [twilioToken, setTwilioToken] = useState("");
+  const [twilioNumber, setTwilioNumber] = useState("");
+  const [twilioMsg, setTwilioMsg] = useState("");
+  const [twilioSaving, setTwilioSaving] = useState(false);
+
   useEffect(() => {
     if (!loading && !user) {
       router.push("/login");
@@ -102,6 +111,9 @@ export default function SettingsPage() {
           setResendFromName(p?.resendFromName ?? "");
           setBusinessAddress(p?.businessAddress ?? "");
           setLobKey(p?.lobApiKey ?? "");
+          setTwilioSid(p?.twilioAccountSid ?? "");
+          setTwilioToken(p?.twilioAuthToken ?? "");
+          setTwilioNumber(p?.twilioPhoneNumber ?? "");
         })
         .catch(() => {});
       getSkipTraceUsageThisMonth().then(setUsage).catch(() => {});
@@ -127,6 +139,7 @@ export default function SettingsPage() {
   const batchConnected = batchdataConnected(profile);
   const emailConnected = resendConnected(profile);
   const mailConnected = lobConnected(profile);
+  const smsConnected = twilioSmsConnected(profile);
   const access = hasActiveAccess(profile);
 
   const startCheckout = async () => {
@@ -279,6 +292,49 @@ export default function SettingsPage() {
       setLobMsg(e.message || "Save failed");
     } finally {
       setLobSaving(false);
+    }
+  };
+
+  const saveTwilio = async () => {
+    setTwilioMsg("");
+    if (!twilioSid.trim() || !twilioToken.trim()) {
+      setTwilioMsg("Paste your Twilio Account SID and Auth Token first.");
+      return;
+    }
+    setTwilioSaving(true);
+    try {
+      await updateTwilioSmsSettings({
+        accountSid: twilioSid.trim(),
+        authToken: twilioToken.trim(),
+        phoneNumber: twilioNumber.trim() || null,
+      });
+      const p = await getProfile();
+      setProfile(p);
+      setTwilioMsg(
+        "✓ Twilio connected. Add your sending number above if you haven't — and complete A2P 10DLC registration in the Twilio Console before sending marketing texts."
+      );
+    } catch (e: any) {
+      setTwilioMsg(e.message || "Save failed");
+    } finally {
+      setTwilioSaving(false);
+    }
+  };
+
+  const disconnectTwilio = async () => {
+    if (!window.confirm("Disconnect your Twilio account? SMS campaigns will stop working until you reconnect.")) return;
+    setTwilioSaving(true);
+    try {
+      await updateTwilioSmsSettings({ accountSid: null, authToken: null, phoneNumber: null });
+      setTwilioSid("");
+      setTwilioToken("");
+      setTwilioNumber("");
+      const p = await getProfile();
+      setProfile(p);
+      setTwilioMsg("Twilio account disconnected.");
+    } catch (e: any) {
+      setTwilioMsg(e.message || "Disconnect failed");
+    } finally {
+      setTwilioSaving(false);
     }
   };
 
@@ -666,6 +722,96 @@ export default function SettingsPage() {
               Postcards run ~$0.77 each and letters ~$0.89 on the Developer
               plan. Start with a test key (starts with{" "}
               <code className="text-slate-400">test_</code>) to try it free.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <span className="text-xl">📱</span>
+              <h2 className="text-lg font-semibold">SMS (Twilio)</h2>
+            </div>
+            <p className="mb-4 text-sm text-slate-400">
+              Connect your own Twilio account to send bulk SMS to leads.
+              Messaging is billed to{" "}
+              <span className="font-semibold text-white">your</span> Twilio
+              account — never shared with other users.{" "}
+              <span
+                className={`font-semibold ${smsConnected ? "text-emerald-400" : "text-amber-400"}`}
+              >
+                {smsConnected ? "● Connected" : "○ Not connected"}
+              </span>
+            </p>
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 text-xs text-amber-200 mb-4">
+              ⚠️ US carriers require <span className="font-semibold">A2P 10DLC registration</span> before
+              you can send marketing texts. Register your number in the{" "}
+              <a
+                href="https://console.twilio.com/us1/develop/phone-numbers/manage/regulatory-compliance"
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                Twilio Console → Regulatory Compliance
+              </a>
+              . Unregistered numbers will have messages blocked or heavily filtered.
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-slate-500">Twilio Account SID</label>
+                <input
+                  type="password"
+                  value={twilioSid}
+                  onChange={(e) => setTwilioSid(e.target.value)}
+                  placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-500">Twilio Auth Token</label>
+                <input
+                  type="password"
+                  value={twilioToken}
+                  onChange={(e) => setTwilioToken(e.target.value)}
+                  placeholder="Auth token from console.twilio.com"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-500">Sending phone number</label>
+                <input
+                  type="tel"
+                  value={twilioNumber}
+                  onChange={(e) => setTwilioNumber(e.target.value)}
+                  placeholder="+12792386596"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+            {twilioMsg && <p className="mt-3 text-sm text-slate-300">{twilioMsg}</p>}
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={saveTwilio}
+                disabled={twilioSaving}
+                className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {twilioSaving ? "Saving…" : smsConnected ? "Update connection" : "Connect Twilio"}
+              </button>
+              {smsConnected && (
+                <button
+                  onClick={disconnectTwilio}
+                  disabled={twilioSaving}
+                  className="rounded-lg border border-red-500/40 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              Find your SID and token at console.twilio.com. Every campaign
+              message auto-appends "Reply STOP to opt out", and STOP replies are
+              handled automatically. Point your number's "A message comes in"
+              webhook to{" "}
+              <code className="text-slate-400">https://your-domain.com/api/sms-webhook</code>{" "}
+              to enable opt-out handling and delivery tracking.
             </p>
           </div>
 

@@ -453,6 +453,9 @@ export interface Profile {
   resendFromName: string | null;
   businessAddress: string | null;
   lobApiKey: string | null;
+  twilioAccountSid: string | null;
+  twilioAuthToken: string | null;
+  twilioPhoneNumber: string | null;
   createdAt: string;
 }
 
@@ -473,6 +476,9 @@ interface ProfileRow {
   resend_from_name: string | null;
   business_address: string | null;
   lob_api_key: string | null;
+  twilio_account_sid: string | null;
+  twilio_auth_token: string | null;
+  twilio_phone_number: string | null;
   created_at: string;
 }
 
@@ -494,6 +500,9 @@ function toProfile(r: ProfileRow): Profile {
     resendFromName: (r as any).resend_from_name ?? null,
     businessAddress: (r as any).business_address ?? null,
     lobApiKey: (r as any).lob_api_key ?? null,
+    twilioAccountSid: (r as any).twilio_account_sid ?? null,
+    twilioAuthToken: (r as any).twilio_auth_token ?? null,
+    twilioPhoneNumber: (r as any).twilio_phone_number ?? null,
     createdAt: r.created_at,
   };
 }
@@ -630,6 +639,28 @@ export async function updateLobKey(
 
 export function lobConnected(profile: Profile | null): boolean {
   return !!profile?.lobApiKey;
+}
+
+/** Save (or clear, with nulls) the user's own Twilio SMS credentials. */
+export async function updateTwilioSmsSettings(settings: {
+  accountSid?: string | null;
+  authToken?: string | null;
+  phoneNumber?: string | null;
+}): Promise<void> {
+  const userId = await requireUserId();
+  const row: Record<string, string | null> = {};
+  if (settings.accountSid !== undefined)
+    row.twilio_account_sid = settings.accountSid || null;
+  if (settings.authToken !== undefined)
+    row.twilio_auth_token = settings.authToken || null;
+  if (settings.phoneNumber !== undefined)
+    row.twilio_phone_number = settings.phoneNumber || null;
+  const { error } = await sb().from("profiles").update(row).eq("id", userId);
+  if (error) dbError("Failed to save Twilio settings", error);
+}
+
+export function twilioSmsConnected(profile: Profile | null): boolean {
+  return !!profile?.twilioAccountSid && !!profile?.twilioAuthToken;
 }
 
 export interface SkipTraceUsage {
