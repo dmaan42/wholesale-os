@@ -9,10 +9,12 @@ import {
   updateElevenLabsKeys,
   updateBatchDataKey,
   updateResendSettings,
+  updateLobKey,
   getSkipTraceUsageThisMonth,
   elevenLabsConnected,
   batchdataConnected,
   resendConnected,
+  lobConnected,
   hasActiveAccess,
   type Profile,
 } from "@/lib/db";
@@ -69,6 +71,11 @@ export default function SettingsPage() {
   const [resendMsg, setResendMsg] = useState("");
   const [resendSaving, setResendSaving] = useState(false);
 
+  // Lob (direct mail) form state
+  const [lobKey, setLobKey] = useState("");
+  const [lobMsg, setLobMsg] = useState("");
+  const [lobSaving, setLobSaving] = useState(false);
+
   useEffect(() => {
     if (!loading && !user) {
       router.push("/login");
@@ -94,6 +101,7 @@ export default function SettingsPage() {
           setResendFromEmail(p?.resendFromEmail ?? "");
           setResendFromName(p?.resendFromName ?? "");
           setBusinessAddress(p?.businessAddress ?? "");
+          setLobKey(p?.lobApiKey ?? "");
         })
         .catch(() => {});
       getSkipTraceUsageThisMonth().then(setUsage).catch(() => {});
@@ -118,6 +126,7 @@ export default function SettingsPage() {
   const connected = elevenLabsConnected(profile);
   const batchConnected = batchdataConnected(profile);
   const emailConnected = resendConnected(profile);
+  const mailConnected = lobConnected(profile);
   const access = hasActiveAccess(profile);
 
   const startCheckout = async () => {
@@ -246,6 +255,46 @@ export default function SettingsPage() {
       setResendMsg(e.message || "Disconnect failed");
     } finally {
       setResendSaving(false);
+    }
+  };
+
+  const saveLob = async () => {
+    setLobMsg("");
+    if (!lobKey.trim()) {
+      setLobMsg("Paste your Lob API key first.");
+      return;
+    }
+    setLobSaving(true);
+    try {
+      await updateLobKey(lobKey.trim());
+      const p = await getProfile();
+      setProfile(p);
+      const testMode = lobKey.trim().startsWith("test_");
+      setLobMsg(
+        testMode
+          ? "✓ Lob test key connected. Pieces will be validated but never mailed — switch to a live key when you're ready to send real mail."
+          : "✓ Lob account connected. You can send postcards and letters now."
+      );
+    } catch (e: any) {
+      setLobMsg(e.message || "Save failed");
+    } finally {
+      setLobSaving(false);
+    }
+  };
+
+  const disconnectLob = async () => {
+    if (!window.confirm("Disconnect your Lob account? Direct mail will stop working until you reconnect.")) return;
+    setLobSaving(true);
+    try {
+      await updateLobKey(null);
+      setLobKey("");
+      const p = await getProfile();
+      setProfile(p);
+      setLobMsg("Lob account disconnected.");
+    } catch (e: any) {
+      setLobMsg(e.message || "Disconnect failed");
+    } finally {
+      setLobSaving(false);
     }
   };
 
@@ -556,6 +605,67 @@ export default function SettingsPage() {
               their DNS records), then create an API key and paste it above.
               Every email includes your business address and an unsubscribe
               link automatically.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <span className="text-xl">📬</span>
+              <h2 className="text-lg font-semibold">Direct Mail (Lob)</h2>
+            </div>
+            <p className="mb-4 text-sm text-slate-400">
+              Connect your own Lob account to send postcards and letters to
+              property owners. Printing and postage are billed to{" "}
+              <span className="font-semibold text-white">your</span> Lob
+              account — never shared with other users.{" "}
+              <span
+                className={`font-semibold ${mailConnected ? "text-emerald-400" : "text-amber-400"}`}
+              >
+                {mailConnected ? "● Connected" : "○ Not connected"}
+              </span>
+            </p>
+            <div>
+              <label className="text-xs text-slate-500">Lob API key</label>
+              <input
+                type="password"
+                value={lobKey}
+                onChange={(e) => setLobKey(e.target.value)}
+                placeholder="API key from dashboard.lob.com"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
+              />
+            </div>
+            {lobKey.trim().startsWith("test_") && (
+              <p className="mt-2 rounded-lg bg-slate-700/40 px-3 py-2 text-xs text-slate-300">
+                🧪 Test key detected — Lob will validate your mail pieces but
+                never print or mail them (and never charge you). Use a live key
+                to send real mail.
+              </p>
+            )}
+            {lobMsg && <p className="mt-3 text-sm text-slate-300">{lobMsg}</p>}
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={saveLob}
+                disabled={lobSaving}
+                className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {lobSaving ? "Saving…" : mailConnected ? "Update connection" : "Connect Lob"}
+              </button>
+              {mailConnected && (
+                <button
+                  onClick={disconnectLob}
+                  disabled={lobSaving}
+                  className="rounded-lg border border-red-500/40 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              New to Lob? Sign up at lob.com (free Developer plan — no monthly
+              fee), grab an API key from the dashboard, and paste it above.
+              Postcards run ~$0.77 each and letters ~$0.89 on the Developer
+              plan. Start with a test key (starts with{" "}
+              <code className="text-slate-400">test_</code>) to try it free.
             </p>
           </div>
 

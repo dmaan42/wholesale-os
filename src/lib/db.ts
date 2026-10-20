@@ -452,6 +452,7 @@ export interface Profile {
   resendFromEmail: string | null;
   resendFromName: string | null;
   businessAddress: string | null;
+  lobApiKey: string | null;
   createdAt: string;
 }
 
@@ -471,6 +472,7 @@ interface ProfileRow {
   resend_from_email: string | null;
   resend_from_name: string | null;
   business_address: string | null;
+  lob_api_key: string | null;
   created_at: string;
 }
 
@@ -491,6 +493,7 @@ function toProfile(r: ProfileRow): Profile {
     resendFromEmail: (r as any).resend_from_email ?? null,
     resendFromName: (r as any).resend_from_name ?? null,
     businessAddress: (r as any).business_address ?? null,
+    lobApiKey: (r as any).lob_api_key ?? null,
     createdAt: r.created_at,
   };
 }
@@ -611,6 +614,22 @@ export async function updateResendSettings(settings: {
 
 export function resendConnected(profile: Profile | null): boolean {
   return !!profile?.resendApiKey;
+}
+
+/** Save (or clear, with null) the user's own Lob API key. */
+export async function updateLobKey(
+  apiKey: string | null
+): Promise<void> {
+  const userId = await requireUserId();
+  const { error } = await sb()
+    .from("profiles")
+    .update({ lob_api_key: apiKey })
+    .eq("id", userId);
+  if (error) dbError("Failed to save Lob key", error);
+}
+
+export function lobConnected(profile: Profile | null): boolean {
+  return !!profile?.lobApiKey;
 }
 
 export interface SkipTraceUsage {
