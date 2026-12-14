@@ -8,8 +8,12 @@ import { useAuth } from "@/lib/auth";
 const navItems = [
   { href: "/dashboard", label: "Pipeline", icon: "📊" },
   { href: "/find-deals", label: "Find Deals", icon: "🎯" },
+  { href: "/drive", label: "Drive", icon: "🚗" },
   { href: "/leads", label: "Leads", icon: "👥" },
   { href: "/campaigns", label: "Campaigns", icon: "📞" },
+  { href: "/email", label: "Email", icon: "📧" },
+  { href: "/sms", label: "SMS", icon: "📱" },
+  { href: "/mail", label: "Direct Mail", icon: "📬" },
   { href: "/call-history", label: "Call History", icon: "🎙️" },
   { href: "/analyzer", label: "Deal Analyzer", icon: "🧮" },
   { href: "/buyers", label: "Cash Buyers", icon: "🏢" },
