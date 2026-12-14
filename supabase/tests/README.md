@@ -1,7 +1,7 @@
 # wholesaleOS staging database security tests
 
 `staging_security_tests.sql` is a staging-only, fake-data test harness for
-migrations 001-016. It refuses to run unless an explicit staging guard is
+migrations 001-017. It refuses to run unless an explicit staging guard is
 set, runs in one transaction, deletes its fake users/rows before commit,
 and can be re-run.
 
@@ -40,11 +40,14 @@ cannot leave orphan fake objects.
 
 ## What it covers
 
-- RLS enabled on all 15 public tables; `drive-photos` private with three
+- 017 explicit grants spot-checked (RLS alone is not a table privilege);
+  RLS enabled on all 15 public tables; `drive-photos` private with three
   authenticated own-folder policies.
 - Two fake accounts: User A cannot read, update, or delete User B's profile,
   leads (including photo metadata), buyers, call logs, dialer/email/mail/SMS
-  campaigns or recipients/contacts, or skip-trace usage.
+  campaigns or recipients/contacts, or skip-trace usage. Buyer edits and
+  client usage writes are permission-denied by design, not RLS zero-row
+  results, because the app never performs them.
 - Cross-tenant `lead_id` links refused in campaign contacts,
   email/mail/SMS recipients, call logs, and skip-trace usage. The last two
   are also tested as a server writer (inserts and updates), with legitimate

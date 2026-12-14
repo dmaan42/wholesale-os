@@ -133,6 +133,35 @@ begin
       v_count;
   end if;
 
+  -- 017: RLS is not a table grant. Spot-check the exact boundary that
+  -- failed in fresh staging, plus the deliberately absent privileges.
+  if not has_table_privilege('authenticated', 'public.leads', 'SELECT')
+     or not has_table_privilege('authenticated', 'public.leads', 'INSERT')
+     or not has_table_privilege('authenticated', 'public.leads', 'UPDATE')
+     or not has_table_privilege('authenticated', 'public.leads', 'DELETE')
+     or not has_table_privilege('authenticated', 'public.skip_trace_usage', 'SELECT')
+     or not has_table_privilege('anon', 'public.public_leads', 'INSERT')
+     or not has_table_privilege('service_role', 'public.skip_trace_usage', 'INSERT')
+     or not has_table_privilege('service_role', 'public.stripe_webhook_events', 'INSERT')
+  then
+    raise exception '017 required table grant is missing';
+  end if;
+  if has_table_privilege('authenticated', 'public.buyers', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.skip_trace_usage', 'INSERT')
+     or has_table_privilege('authenticated', 'public.skip_trace_usage', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.skip_trace_usage', 'DELETE')
+     or has_table_privilege('authenticated', 'public.public_leads', 'SELECT')
+     or has_table_privilege('authenticated', 'public.stripe_webhook_events', 'SELECT')
+     or has_table_privilege('anon', 'public.leads', 'SELECT')
+     or has_table_privilege('anon', 'public.public_leads', 'SELECT')
+     or has_function_privilege('authenticated',
+          'public.apply_sms_delivery_status(uuid,text,text,text)', 'EXECUTE')
+     or has_function_privilege('authenticated',
+          'public.unsubscribe_email_recipient(uuid)', 'EXECUTE')
+  then
+    raise exception '017 grant matrix is wider than intended';
+  end if;
+
   insert into wholesaleos_staging_results values ('01_guard_and_metadata');
 end;
 $$;
@@ -297,6 +326,11 @@ begin
     raise exception 'User A cannot read own lead/photo metadata';
   end if;
 
+  -- Own-row write also proves the updated_at trigger still fires after
+  -- 017 removed direct EXECUTE on trigger functions.
+  update public.leads set notes = 'staging fake own update'
+   where id = '20000000-0000-4000-8000-00000000000a';
+
   execute 'reset role';
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
@@ -311,6 +345,8 @@ declare
   b constant uuid := '10000000-0000-4000-8000-00000000000b';
   r record;
   v_rows int;
+  v_refused boolean;
+  v_stmt text;
 begin
   perform set_config('request.jwt.claims',
     json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
@@ -326,11 +362,9 @@ begin
   for r in
     select * from (values
       ('leads', '20000000-0000-4000-8000-00000000000b'::uuid),
-      ('buyers', '21000000-0000-4000-8000-00000000000b'::uuid),
       ('call_logs', '22000000-0000-4000-8000-00000000000b'::uuid),
       ('campaigns', '23000000-0000-4000-8000-00000000000b'::uuid),
       ('campaign_contacts', '24000000-0000-4000-8000-00000000000b'::uuid),
-      ('skip_trace_usage', '25000000-0000-4000-8000-00000000000b'::uuid),
       ('email_campaigns', '26000000-0000-4000-8000-00000000000b'::uuid),
       ('email_recipients', '27000000-0000-4000-8000-00000000000b'::uuid),
       ('mail_campaigns', '28000000-0000-4000-8000-00000000000b'::uuid),
@@ -349,6 +383,35 @@ begin
     get diagnostics v_rows = row_count;
     if v_rows <> 0 then
       raise exception 'User A deleted User B row in %', r.tbl;
+    end if;
+  end loop;
+
+  -- 017 least privilege: buyers have no edit operation and usage is
+  -- read-only to clients, so these are permission denied (42501), not
+  -- RLS zero-row outcomes. Do not widen grants to make them zero-row.
+  delete from public.buyers
+   where id = '21000000-0000-4000-8000-00000000000b';
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'User A deleted User B buyer';
+  end if;
+  foreach v_stmt in array array[
+    'update public.buyers set name = name where id = ''21000000-0000-4000-8000-00000000000a''',
+    'insert into public.skip_trace_usage (user_id) values (''10000000-0000-4000-8000-00000000000a'')',
+    'update public.skip_trace_usage set cost_cents = 0 where id = ''25000000-0000-4000-8000-00000000000a''',
+    'delete from public.skip_trace_usage where id = ''25000000-0000-4000-8000-00000000000a''',
+    'select count(*) from public.public_leads',
+    'select count(*) from public.stripe_webhook_events'
+  ]
+  loop
+    v_refused := false;
+    begin
+      execute v_stmt;
+    exception when insufficient_privilege then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'authenticated privilege should be denied: %', v_stmt;
     end if;
   end loop;
 
