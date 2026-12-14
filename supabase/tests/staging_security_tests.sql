@@ -1,0 +1,744 @@
+-- wholesaleOS staging-only fake-account database security tests.
+--
+-- WHAT THIS PROVES (when it returns PASS in the staging project):
+--   RLS/column-grant/trigger behaviour inside Postgres for simulated
+--   anon and authenticated roles, tenant-scoped unsubscribe, SMS delivery
+--   idempotency at the SQL function level, and private drive-photo storage
+--   policies/object metadata.
+--
+-- WHAT THIS CANNOT PROVE:
+--   Real Supabase Auth signup/login or JWT issuance, PostgREST/API-route
+--   behaviour, signed-URL minting or expiry, Stripe, Twilio signatures,
+--   Resend/Lob/BatchData, Vercel env wiring, or production. Those need the
+--   separate app-level staging tests in the staging test plan.
+--
+-- HOW TO RUN (staging project ONLY, ref vmenmsgoesfshudbdsxx):
+--   1. Open that project in the Supabase dashboard and confirm the ref in
+--      the URL is vmenmsgoesfshudbdsxx. Never run this in production
+--      (awwtlkreomchzwtqcdys). The guard below is an operator assertion;
+--      Postgres itself cannot see the Supabase project ref, so checking
+--      the dashboard ref is a required human/browser step.
+--   2. In ONE SQL Editor query, put this exact line first, then this whole
+--      file, and run it once:
+--        select set_config('wholesaleos.staging_guard',
+--                          'vmenmsgoesfshudbdsxx', false);
+--      Without that line this file aborts before touching any data.
+--   3. Expected final row: PASS, 11 sections passed of 11.
+--      Any assertion failure raises an error, the transaction rolls back,
+--      and no PASS is returned.
+--
+-- Fake data only: fixed UUIDs, example.invalid addresses, obviously fake
+-- secret strings. Everything runs in one transaction, fake rows/users are
+-- deleted before commit, and a re-run first deletes the same fixed IDs,
+-- so it is repeatable. No provider is contacted.
+--
+-- Assumptions (least-brittle choices, documented on purpose):
+--   * auth.users is seeded with only long-stable columns (id, aud, role,
+--     email, raw_app_meta_data, raw_user_meta_data, created_at,
+--     updated_at). The 001 trigger then creates the profiles. If a future
+--     GoTrue schema makes another column NOT NULL without a default, the
+--     setup section will fail loudly and roll back; create the two users
+--     through Supabase Auth instead and adjust the UUIDs.
+--   * storage.objects is seeded with only bucket_id and name.
+--   * Role simulation uses SET LOCAL ROLE plus request.jwt.claims, the
+--     same claims auth.uid() reads. The SQL Editor session user can reset
+--     back to itself after each simulated role.
+
+drop table if exists wholesaleos_staging_results;
+create temp table wholesaleos_staging_results (section text primary key);
+
+begin;
+
+-- ==================== 01 guard and metadata ====================
+do $$
+declare
+  v_count int;
+begin
+  if current_setting('wholesaleos.staging_guard', true)
+       is distinct from 'vmenmsgoesfshudbdsxx' then
+    raise exception
+      'REFUSING TO RUN: wholesaleos.staging_guard is not set to the staging ref vmenmsgoesfshudbdsxx';
+  end if;
+
+  select count(*) into v_count
+  from unnest(array[
+    'profiles','leads','buyers','call_logs','campaigns','campaign_contacts',
+    'skip_trace_usage','email_campaigns','email_recipients','mail_campaigns',
+    'mail_pieces','sms_campaigns','sms_recipients','public_leads',
+    'stripe_webhook_events'
+  ]) as t(name)
+  join pg_namespace n on n.nspname = 'public'
+  join pg_class c on c.relnamespace = n.oid and c.relname = t.name
+  where c.relrowsecurity;
+  if v_count <> 15 then
+    raise exception 'expected RLS on 15 public tables, found %', v_count;
+  end if;
+
+  if not exists (
+    select 1 from storage.buckets
+    where id = 'drive-photos' and public = false
+  ) then
+    raise exception 'drive-photos bucket is missing or public';
+  end if;
+
+  select count(*) into v_count
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects'
+    and policyname like 'drive-photos:%'
+    and roles::text = '{authenticated}'
+    and coalesce(qual, '') || coalesce(with_check, '') like '%foldername%';
+  if v_count <> 3 then
+    raise exception
+      'expected 3 authenticated own-folder drive-photos policies, found %',
+      v_count;
+  end if;
+
+  insert into wholesaleos_staging_results values ('01_guard_and_metadata');
+end;
+$$;
+
+-- ==================== 02 fake accounts and rows ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  v_count int;
+begin
+  -- Repeatable: clear the fixed fake IDs first (cascades do most of it).
+  delete from storage.objects
+   where bucket_id = 'drive-photos'
+     and name in (a::text || '/staging-fake.jpg',
+                  b::text || '/staging-fake.jpg');
+  delete from public.public_leads
+   where id = '2c000000-0000-4000-8000-000000000001';
+  delete from auth.users where id in (a, b);
+
+  insert into auth.users
+    (id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
+     created_at, updated_at)
+  values
+    (a, 'authenticated', 'authenticated', 'staging-a@example.invalid',
+     '{}'::jsonb, '{"full_name":"Staging Fake A"}'::jsonb, now(), now()),
+    (b, 'authenticated', 'authenticated', 'staging-b@example.invalid',
+     '{}'::jsonb, '{"full_name":"Staging Fake B"}'::jsonb, now(), now());
+
+  select count(*) into v_count from public.profiles where id in (a, b);
+  if v_count <> 2 then
+    raise exception 'auth trigger did not create both fake profiles (%)', v_count;
+  end if;
+
+  -- Obviously fake secrets, so "cannot read secrets back" is a real test.
+  update public.profiles set
+    stripe_customer_id = 'cus_staging_fake',
+    vapi_api_key = 'staging-fake-not-a-key',
+    bland_api_key = 'staging-fake-not-a-key',
+    batchdata_api_key = 'staging-fake-not-a-key',
+    elevenlabs_api_key = 'staging-fake-not-a-key',
+    twilio_auth_token = 'staging-fake-not-a-token',
+    resend_api_key = 'staging-fake-not-a-key',
+    lob_api_key = 'staging-fake-not-a-key'
+  where id in (a, b);
+
+  -- Same lead email for both tenants on purpose: unsubscribe must be
+  -- scoped by tenant, never by address.
+  insert into public.leads (id, user_id, address, email, photo_urls) values
+    ('20000000-0000-4000-8000-00000000000a', a, '1 Staging Fake St',
+     'shared@example.invalid', array[a::text || '/staging-fake.jpg']),
+    ('20000000-0000-4000-8000-00000000000b', b, '2 Staging Fake St',
+     'shared@example.invalid', array[b::text || '/staging-fake.jpg']);
+  insert into public.buyers (id, user_id, name) values
+    ('21000000-0000-4000-8000-00000000000a', a, 'Staging Fake Buyer A'),
+    ('21000000-0000-4000-8000-00000000000b', b, 'Staging Fake Buyer B');
+  insert into public.call_logs (id, user_id, lead_id) values
+    ('22000000-0000-4000-8000-00000000000a', a,
+     '20000000-0000-4000-8000-00000000000a'),
+    ('22000000-0000-4000-8000-00000000000b', b,
+     '20000000-0000-4000-8000-00000000000b');
+  insert into public.campaigns (id, user_id, name) values
+    ('23000000-0000-4000-8000-00000000000a', a, 'staging fake'),
+    ('23000000-0000-4000-8000-00000000000b', b, 'staging fake');
+  insert into public.campaign_contacts (id, campaign_id, lead_id) values
+    ('24000000-0000-4000-8000-00000000000a',
+     '23000000-0000-4000-8000-00000000000a',
+     '20000000-0000-4000-8000-00000000000a'),
+    ('24000000-0000-4000-8000-00000000000b',
+     '23000000-0000-4000-8000-00000000000b',
+     '20000000-0000-4000-8000-00000000000b');
+  insert into public.skip_trace_usage (id, user_id, lead_id) values
+    ('25000000-0000-4000-8000-00000000000a', a,
+     '20000000-0000-4000-8000-00000000000a'),
+    ('25000000-0000-4000-8000-00000000000b', b,
+     '20000000-0000-4000-8000-00000000000b');
+  insert into public.email_campaigns (id, user_id, name) values
+    ('26000000-0000-4000-8000-00000000000a', a, 'staging fake'),
+    ('26000000-0000-4000-8000-00000000000b', b, 'staging fake');
+  insert into public.email_recipients (id, campaign_id, lead_id, email, status)
+  values
+    ('27000000-0000-4000-8000-00000000000a',
+     '26000000-0000-4000-8000-00000000000a',
+     '20000000-0000-4000-8000-00000000000a',
+     'shared@example.invalid', 'sent'),
+    ('27000000-0000-4000-8000-00000000000b',
+     '26000000-0000-4000-8000-00000000000b',
+     '20000000-0000-4000-8000-00000000000b',
+     'shared@example.invalid', 'sent');
+  insert into public.mail_campaigns (id, user_id, name) values
+    ('28000000-0000-4000-8000-00000000000a', a, 'staging fake'),
+    ('28000000-0000-4000-8000-00000000000b', b, 'staging fake');
+  insert into public.mail_pieces (id, campaign_id, lead_id) values
+    ('29000000-0000-4000-8000-00000000000a',
+     '28000000-0000-4000-8000-00000000000a',
+     '20000000-0000-4000-8000-00000000000a'),
+    ('29000000-0000-4000-8000-00000000000b',
+     '28000000-0000-4000-8000-00000000000b',
+     '20000000-0000-4000-8000-00000000000b');
+  insert into public.sms_campaigns (id, user_id, name) values
+    ('2a000000-0000-4000-8000-00000000000a', a, 'staging fake'),
+    ('2a000000-0000-4000-8000-00000000000b', b, 'staging fake');
+  insert into public.sms_recipients
+    (id, campaign_id, lead_id, status, twilio_sid) values
+    ('2b000000-0000-4000-8000-00000000000a',
+     '2a000000-0000-4000-8000-00000000000a',
+     '20000000-0000-4000-8000-00000000000a', 'sent', 'SM-staging-fake-a'),
+    ('2b000000-0000-4000-8000-00000000000b',
+     '2a000000-0000-4000-8000-00000000000b',
+     '20000000-0000-4000-8000-00000000000b', 'sent', 'SM-staging-fake-b');
+  insert into storage.objects (bucket_id, name) values
+    ('drive-photos', a::text || '/staging-fake.jpg'),
+    ('drive-photos', b::text || '/staging-fake.jpg');
+
+  insert into wholesaleos_staging_results values ('02_fake_accounts_and_rows');
+end;
+$$;
+
+-- ==================== 03 User A cannot read User B ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  r record;
+  v_count int;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+
+  for r in
+    select * from (values
+      ('profiles', b),
+      ('leads', '20000000-0000-4000-8000-00000000000b'::uuid),
+      ('buyers', '21000000-0000-4000-8000-00000000000b'::uuid),
+      ('call_logs', '22000000-0000-4000-8000-00000000000b'::uuid),
+      ('campaigns', '23000000-0000-4000-8000-00000000000b'::uuid),
+      ('campaign_contacts', '24000000-0000-4000-8000-00000000000b'::uuid),
+      ('skip_trace_usage', '25000000-0000-4000-8000-00000000000b'::uuid),
+      ('email_campaigns', '26000000-0000-4000-8000-00000000000b'::uuid),
+      ('email_recipients', '27000000-0000-4000-8000-00000000000b'::uuid),
+      ('mail_campaigns', '28000000-0000-4000-8000-00000000000b'::uuid),
+      ('mail_pieces', '29000000-0000-4000-8000-00000000000b'::uuid),
+      ('sms_campaigns', '2a000000-0000-4000-8000-00000000000b'::uuid),
+      ('sms_recipients', '2b000000-0000-4000-8000-00000000000b'::uuid)
+    ) as t(tbl, id)
+  loop
+    execute format('select count(*) from public.%I where id = $1', r.tbl)
+      into v_count using r.id;
+    if v_count <> 0 then
+      raise exception 'User A can read User B row in %', r.tbl;
+    end if;
+  end loop;
+
+  -- Sanity: A still sees own lead, including photo metadata.
+  select count(*) into v_count from public.leads
+   where id = '20000000-0000-4000-8000-00000000000a'
+     and photo_urls = array[a::text || '/staging-fake.jpg'];
+  if v_count <> 1 then
+    raise exception 'User A cannot read own lead/photo metadata';
+  end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results values ('03_user_a_cannot_read_b');
+end;
+$$;
+
+-- ==================== 04 User A cannot update/delete B ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  r record;
+  v_rows int;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+
+  update public.profiles set full_name = 'hijacked' where id = b;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'User A updated User B profile';
+  end if;
+
+  for r in
+    select * from (values
+      ('leads', '20000000-0000-4000-8000-00000000000b'::uuid),
+      ('buyers', '21000000-0000-4000-8000-00000000000b'::uuid),
+      ('call_logs', '22000000-0000-4000-8000-00000000000b'::uuid),
+      ('campaigns', '23000000-0000-4000-8000-00000000000b'::uuid),
+      ('campaign_contacts', '24000000-0000-4000-8000-00000000000b'::uuid),
+      ('skip_trace_usage', '25000000-0000-4000-8000-00000000000b'::uuid),
+      ('email_campaigns', '26000000-0000-4000-8000-00000000000b'::uuid),
+      ('email_recipients', '27000000-0000-4000-8000-00000000000b'::uuid),
+      ('mail_campaigns', '28000000-0000-4000-8000-00000000000b'::uuid),
+      ('mail_pieces', '29000000-0000-4000-8000-00000000000b'::uuid),
+      ('sms_campaigns', '2a000000-0000-4000-8000-00000000000b'::uuid),
+      ('sms_recipients', '2b000000-0000-4000-8000-00000000000b'::uuid)
+    ) as t(tbl, id)
+  loop
+    execute format('update public.%I set id = id where id = $1', r.tbl)
+      using r.id;
+    get diagnostics v_rows = row_count;
+    if v_rows <> 0 then
+      raise exception 'User A updated User B row in %', r.tbl;
+    end if;
+    execute format('delete from public.%I where id = $1', r.tbl) using r.id;
+    get diagnostics v_rows = row_count;
+    if v_rows <> 0 then
+      raise exception 'User A deleted User B row in %', r.tbl;
+    end if;
+  end loop;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results
+    values ('04_user_a_cannot_update_or_delete_b');
+end;
+$$;
+
+-- ==================== 05 cross-tenant lead links refused ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b_lead constant uuid := '20000000-0000-4000-8000-00000000000b';
+  r record;
+  v_refused boolean;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+
+  -- A's own campaign in each channel, B's lead. The tenant trigger raises
+  -- P0001 and/or RLS WITH CHECK raises 42501; either refusal is a pass,
+  -- a successful insert is a failure.
+  for r in
+    select * from (values
+      ('campaign_contacts', '23000000-0000-4000-8000-00000000000a'::uuid),
+      ('email_recipients', '26000000-0000-4000-8000-00000000000a'::uuid),
+      ('mail_pieces', '28000000-0000-4000-8000-00000000000a'::uuid),
+      ('sms_recipients', '2a000000-0000-4000-8000-00000000000a'::uuid)
+    ) as t(tbl, campaign_id)
+  loop
+    v_refused := false;
+    begin
+      execute format(
+        'insert into public.%I (campaign_id, lead_id) values ($1, $2)',
+        r.tbl) using r.campaign_id, b_lead;
+    exception when insufficient_privilege or raise_exception then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'cross-tenant lead_id accepted in %', r.tbl;
+    end if;
+  end loop;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results
+    values ('05_cross_tenant_lead_links_refused');
+end;
+$$;
+
+-- ==================== 06 profile protections ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  v_col text;
+  v_rows int;
+  v_refused boolean;
+  v_dummy text;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+
+  update public.profiles set full_name = 'Staging Fake A Renamed'
+   where id = a;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'User A cannot update own full_name';
+  end if;
+
+  foreach v_col in array array[
+    'subscription_status','email','stripe_customer_id','vapi_api_key',
+    'bland_api_key','batchdata_api_key','elevenlabs_api_key',
+    'twilio_auth_token','resend_api_key','lob_api_key'
+  ]
+  loop
+    v_refused := false;
+    begin
+      execute format('update public.profiles set %I = $1 where id = $2', v_col)
+        using 'staging-hijack-attempt', a;
+    exception when insufficient_privilege or raise_exception then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'User A changed protected profile column %', v_col;
+    end if;
+  end loop;
+
+  foreach v_col in array array[
+    'stripe_customer_id','vapi_api_key','bland_api_key','batchdata_api_key',
+    'elevenlabs_api_key','twilio_auth_token','resend_api_key','lob_api_key'
+  ]
+  loop
+    v_refused := false;
+    begin
+      execute format('select %I from public.profiles where id = $1', v_col)
+        into v_dummy using a;
+    exception when insufficient_privilege then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'User A can read secret profile column %', v_col;
+    end if;
+  end loop;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results values ('06_profile_protections');
+end;
+$$;
+
+-- ==================== 07 anon: public lead submit only ====================
+do $$
+declare
+  v_count int;
+  v_rows int;
+  v_refused boolean;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('role', 'anon')::text, true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  execute 'set local role anon';
+
+  insert into public.public_leads
+    (id, owner_name, email, address, status)
+  values
+    ('2c000000-0000-4000-8000-000000000001', 'Staging Fake Seller',
+     'seller@example.invalid', '3 Staging Fake St', 'new');
+
+  -- A status other than 'new' must be refused by the insert policy.
+  v_refused := false;
+  begin
+    insert into public.public_leads (id, status)
+    values ('2c000000-0000-4000-8000-000000000002', 'approved');
+  exception when insufficient_privilege then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'anon inserted a public lead with a non-new status';
+  end if;
+
+  -- Cannot read: permission denied or zero rows are both safe outcomes.
+  begin
+    select count(*) into v_count from public.public_leads;
+  exception when insufficient_privilege then
+    v_count := 0;
+  end;
+  if v_count <> 0 then
+    raise exception 'anon can read public_leads';
+  end if;
+  begin
+    select count(*) into v_count from public.leads;
+  exception when insufficient_privilege then
+    v_count := 0;
+  end;
+  if v_count <> 0 then
+    raise exception 'anon can read leads';
+  end if;
+  begin
+    select count(*) into v_count from public.stripe_webhook_events;
+  exception when insufficient_privilege then
+    v_count := 0;
+  end;
+  if v_count <> 0 then
+    raise exception 'anon can read stripe_webhook_events';
+  end if;
+
+  begin
+    update public.public_leads set status = 'approved'
+     where id = '2c000000-0000-4000-8000-000000000001';
+    get diagnostics v_rows = row_count;
+  exception when insufficient_privilege then
+    v_rows := 0;
+  end;
+  if v_rows <> 0 then
+    raise exception 'anon updated a public lead';
+  end if;
+  begin
+    delete from public.public_leads
+     where id = '2c000000-0000-4000-8000-000000000001';
+    get diagnostics v_rows = row_count;
+  exception when insufficient_privilege then
+    v_rows := 0;
+  end;
+  if v_rows <> 0 then
+    raise exception 'anon deleted a public lead';
+  end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results
+    values ('07_anon_public_lead_submit_only');
+end;
+$$;
+
+-- ==================== 08 unsubscribe tenant scope ====================
+do $$
+declare
+  v_flag boolean;
+  v_status text;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('role', 'anon')::text, true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  execute 'set local role anon';
+  -- Public capability link for A's recipient, plus an unknown UUID.
+  perform public.unsubscribe_email_recipient(
+    '27000000-0000-4000-8000-00000000000a');
+  perform public.unsubscribe_email_recipient(
+    '2d000000-0000-4000-8000-000000000099');
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+
+  select email_unsubscribed into v_flag from public.leads
+   where id = '20000000-0000-4000-8000-00000000000a';
+  if v_flag is distinct from true then
+    raise exception 'unsubscribe did not opt out the owning tenant lead';
+  end if;
+  select email_unsubscribed into v_flag from public.leads
+   where id = '20000000-0000-4000-8000-00000000000b';
+  if v_flag is distinct from false then
+    raise exception 'unsubscribe touched the other tenant lead';
+  end if;
+  select status into v_status from public.email_recipients
+   where id = '27000000-0000-4000-8000-00000000000b';
+  if v_status <> 'sent' then
+    raise exception 'unsubscribe touched the other tenant recipient';
+  end if;
+
+  insert into wholesaleos_staging_results
+    values ('08_unsubscribe_tenant_scope');
+end;
+$$;
+
+-- ==================== 09 SMS idempotency and scope ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  v_refused boolean;
+  v_count int;
+  v_status text;
+begin
+  -- Clients must not call the service-role-only counter functions.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+  v_refused := false;
+  begin
+    perform public.apply_sms_delivery_status(
+      a, 'SM-staging-fake-a', 'delivered', null);
+  exception when insufficient_privilege then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'authenticated client can call apply_sms_delivery_status';
+  end if;
+  v_refused := false;
+  begin
+    perform public.increment_sms_delivered(
+      '2a000000-0000-4000-8000-00000000000a');
+  exception when insufficient_privilege then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'authenticated client can call increment_sms_delivered';
+  end if;
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+
+  -- Server-side behaviour (SQL Editor role stands in for service role;
+  -- the real Twilio signature check is an app-level test, not this one).
+  if public.apply_sms_delivery_status(
+       b, 'SM-staging-fake-a', 'delivered', null) then
+    raise exception 'SMS status applied for the wrong tenant';
+  end if;
+  if not public.apply_sms_delivery_status(
+       a, 'SM-staging-fake-a', 'delivered', null) then
+    raise exception 'first SMS delivered callback did not apply';
+  end if;
+  if public.apply_sms_delivery_status(
+       a, 'SM-staging-fake-a', 'delivered', null) then
+    raise exception 'duplicate SMS delivered callback applied twice';
+  end if;
+  if public.apply_sms_delivery_status(
+       a, 'SM-staging-fake-a', 'failed', 'staging fake') then
+    raise exception 'delivered SMS regressed to failed';
+  end if;
+  select delivered_count into v_count from public.sms_campaigns
+   where id = '2a000000-0000-4000-8000-00000000000a';
+  if v_count <> 1 then
+    raise exception 'SMS delivered_count is %, expected 1', v_count;
+  end if;
+  select delivered_count into v_count from public.sms_campaigns
+   where id = '2a000000-0000-4000-8000-00000000000b';
+  if v_count <> 0 then
+    raise exception 'other tenant SMS counter moved';
+  end if;
+  select status into v_status from public.sms_recipients
+   where id = '2b000000-0000-4000-8000-00000000000b';
+  if v_status <> 'sent' then
+    raise exception 'other tenant SMS recipient changed';
+  end if;
+
+  insert into wholesaleos_staging_results
+    values ('09_sms_idempotency_and_scope');
+end;
+$$;
+
+-- ==================== 10 storage object isolation ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  v_count int;
+  v_rows int;
+  v_refused boolean;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', a::text, true);
+  execute 'set local role authenticated';
+
+  select count(*) into v_count from storage.objects
+   where bucket_id = 'drive-photos' and name = a::text || '/staging-fake.jpg';
+  if v_count <> 1 then
+    raise exception 'User A cannot see own drive-photo object metadata';
+  end if;
+  select count(*) into v_count from storage.objects
+   where bucket_id = 'drive-photos' and name = b::text || '/staging-fake.jpg';
+  if v_count <> 0 then
+    raise exception 'User A can see User B drive-photo object metadata';
+  end if;
+  delete from storage.objects
+   where bucket_id = 'drive-photos' and name = b::text || '/staging-fake.jpg';
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'User A deleted User B drive-photo object';
+  end if;
+  v_refused := false;
+  begin
+    insert into storage.objects (bucket_id, name)
+    values ('drive-photos', b::text || '/staging-hijack.jpg');
+  exception when insufficient_privilege then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'User A wrote into User B drive-photo folder';
+  end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims',
+    json_build_object('role', 'anon')::text, true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  execute 'set local role anon';
+  begin
+    select count(*) into v_count from storage.objects
+     where bucket_id = 'drive-photos'
+       and name in (a::text || '/staging-fake.jpg',
+                    b::text || '/staging-fake.jpg');
+  exception when insufficient_privilege then
+    v_count := 0;
+  end;
+  if v_count <> 0 then
+    raise exception 'anon can see drive-photo object metadata';
+  end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into wholesaleos_staging_results
+    values ('10_storage_object_isolation');
+end;
+$$;
+
+-- ==================== 11 cleanup ====================
+do $$
+declare
+  a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  v_count int;
+begin
+  delete from storage.objects
+   where bucket_id = 'drive-photos'
+     and name in (a::text || '/staging-fake.jpg',
+                  b::text || '/staging-fake.jpg');
+  delete from public.public_leads
+   where id = '2c000000-0000-4000-8000-000000000001';
+  delete from auth.users where id in (a, b);
+
+  select
+    (select count(*) from auth.users where id in (a, b))
+    + (select count(*) from public.profiles where id in (a, b))
+    + (select count(*) from public.leads where user_id in (a, b))
+    + (select count(*) from public.public_leads
+        where id = '2c000000-0000-4000-8000-000000000001')
+    + (select count(*) from storage.objects
+        where bucket_id = 'drive-photos'
+          and name in (a::text || '/staging-fake.jpg',
+                       b::text || '/staging-fake.jpg'))
+  into v_count;
+  if v_count <> 0 then
+    raise exception 'fake staging rows remain after cleanup (%)', v_count;
+  end if;
+
+  insert into wholesaleos_staging_results values ('11_cleanup');
+end;
+$$;
+
+commit;
+
+-- Markers were inserted inside the transaction, so a rolled-back run can
+-- never report PASS here.
+select
+  case when count(*) = 11
+    then 'PASS: wholesaleOS staging database security tests'
+    else 'FAIL: wholesaleOS staging database security tests'
+  end as result,
+  count(*) as sections_passed,
+  11 as sections_expected,
+  string_agg(section, ', ' order by section) as sections
+from wholesaleos_staging_results;
