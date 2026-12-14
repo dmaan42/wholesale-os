@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import SubscriptionGate from "@/components/SubscriptionGate";
 import { calculateMAO } from "@/lib/db";
+import { dualMath, type Condition } from "@/lib/deal-math";
 import { formatCurrency } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
@@ -15,7 +16,9 @@ export default function AnalyzerPage() {
   const [holding, setHolding] = useState(3000);
   const [closing, setClosing] = useState(5000);
   const [desiredProfit, setDesiredProfit] = useState(25000);
-  const [assignmentFee, setAssignmentFee] = useState(15000);
+  const [assignmentFee, setAssignmentFee] = useState(10000);
+  const [sqft, setSqft] = useState(1400);
+  const [condition, setCondition] = useState<Condition>("medium");
 
   const { user, loading: authLoading } = useAuth();
 
@@ -25,6 +28,7 @@ export default function AnalyzerPage() {
 
   const mao = calculateMAO(arv, repairs, holding, closing, desiredProfit);
   const offerPrice = Math.max(0, mao - assignmentFee);
+  const dual = dualMath(arv, sqft, condition, assignmentFee);
   const buyerProfit = arv - repairs - holding - closing - offerPrice - assignmentFee;
 
   return (
@@ -64,6 +68,8 @@ export default function AnalyzerPage() {
                   </div>
                 </div>
               ))}
+              <div><label className="mb-1 block text-sm text-slate-400">Square feet</label><input type="number" value={sqft} onChange={(e)=>setSqft(Number(e.target.value))} className="w-full rounded-lg border border-slate-700 bg-slate-800 py-2.5 px-3 text-white" /></div>
+              <div><label className="mb-1 block text-sm text-slate-400">Condition</label><select value={condition} onChange={(e)=>setCondition(e.target.value as Condition)} className="w-full rounded-lg border border-slate-700 bg-slate-800 py-2.5 px-3 text-white"><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></div>
             </div>
           </div>
 
@@ -96,6 +102,12 @@ export default function AnalyzerPage() {
               </div>
             </div>
 
+            <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-sm space-y-2">
+              <h3 className="font-semibold">Dual math — never blended</h3>
+              <p>Darren cap: <b>{formatCurrency(dual.darrenCap)}</b> (70% ARV − {formatCurrency(dual.darrenRepairs)} repairs − fee)</p>
+              <p>Ginn ceiling: <b>{formatCurrency(dual.ginnCeiling)}</b> · seller MAO <b>{formatCurrency(dual.ginnMao)}</b> · opening <b>{formatCurrency(dual.ginnOpening)}</b> (tier {dual.tier}, repairs {formatCurrency(dual.ginnRepairs)})</p>
+              <p className="text-slate-500">Screens gate on Darren&apos;s formula; Ginn is comparison only. Verify ARV on dated comps.</p>
+            </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
               <h3 className="mb-3 font-semibold">Quick Tips</h3>
               <ul className="space-y-2 text-sm text-slate-400">

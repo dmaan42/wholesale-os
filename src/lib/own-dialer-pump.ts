@@ -13,6 +13,7 @@
  * retry_failed action, so a bad number can't burn the daily cap.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { automatedCallGate } from "@/lib/contact-safety";
 import { requireActiveSubscription } from "@/lib/api-auth";
 import {
   resolveOwnDialerCreds,
@@ -168,6 +169,11 @@ export async function pumpOwnDialerCampaign(
 
       for (const q of (queued ?? []) as any[]) {
         if (!hasBudget()) break;
+        const safety = await automatedCallGate(supabase, userId, q.lead_id);
+        if (!safety.allowed) {
+          if (safety.permanent) await supabase.from("campaign_contacts").update({ status: "failed" }).eq("id", q.id);
+          continue; // quiet hours/unknown data stay queued; never dispatch
+        }
         const { data: claimed } = await supabase
           .from("campaign_contacts")
           .update({ status: "dispatching" })

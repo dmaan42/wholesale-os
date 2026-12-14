@@ -22,6 +22,7 @@ interface LeadRow {
   phone: string | null;
   email: string | null;
   motivation: string | null;
+  distress_reason?: string | null;
   status: string | null;
   source: string | null;
   arv: number | null;
@@ -65,6 +66,7 @@ function toLead(r: LeadRow): Lead {
     phone: r.phone ?? "",
     email: r.email ?? "",
     motivation: r.motivation ?? "",
+    distressReason: r.distress_reason ?? "",
     status: (r.status as LeadStatus) ?? "new",
     source: r.source ?? "",
     arv: Number(r.arv) || 0,

@@ -22,6 +22,7 @@ export interface Lead {
   phone: string;
   email: string;
   motivation: string;
+  distressReason?: string;
   status: LeadStatus;
   source: string;
   arv: number;

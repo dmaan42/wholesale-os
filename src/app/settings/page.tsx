@@ -88,11 +88,7 @@ export default function SettingsPage() {
   const [lobSaving, setLobSaving] = useState(false);
 
   // Twilio (SMS) form state
-  const [twilioSid, setTwilioSid] = useState("");
-  const [twilioToken, setTwilioToken] = useState("");
   const [twilioNumber, setTwilioNumber] = useState("");
-  const [twilioMsg, setTwilioMsg] = useState("");
-  const [twilioSaving, setTwilioSaving] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -349,7 +345,7 @@ export default function SettingsPage() {
     }
   };
 
-  const saveTwilio = async () => {
+  const saveTwilioSms = async () => {
     setTwilioMsg("");
     if (!twilioSid.trim() || !twilioToken.trim()) {
       setTwilioMsg("Paste your Twilio Account SID and Auth Token first.");
@@ -374,7 +370,7 @@ export default function SettingsPage() {
     }
   };
 
-  const disconnectTwilio = async () => {
+  const disconnectTwilioSms = async () => {
     if (!window.confirm("Disconnect your Twilio account? SMS campaigns will stop working until you reconnect.")) return;
     setTwilioSaving(true);
     try {
@@ -493,10 +489,10 @@ export default function SettingsPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-6">
+          <div className="hidden">
             <div className="mb-4 flex items-center gap-2">
               <span className="text-xl">📞</span>
-              <h2 className="text-lg font-semibold">AI Calling (ElevenLabs)</h2>
+              <h2 className="text-lg font-semibold">Legacy AI Calling (ElevenLabs) — hidden</h2>
             </div>
             <p className="mb-4 text-sm text-slate-400">
               Connect your own ElevenLabs account to power the AI dialer and call
@@ -915,7 +911,7 @@ export default function SettingsPage() {
             {twilioMsg && <p className="mt-3 text-sm text-slate-300">{twilioMsg}</p>}
             <div className="mt-4 flex gap-3">
               <button
-                onClick={saveTwilio}
+                onClick={saveTwilioSms}
                 disabled={twilioSaving}
                 className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
@@ -923,7 +919,7 @@ export default function SettingsPage() {
               </button>
               {smsConnected && (
                 <button
-                  onClick={disconnectTwilio}
+                  onClick={disconnectTwilioSms}
                   disabled={twilioSaving}
                   className="rounded-lg border border-red-500/40 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50"
                 >

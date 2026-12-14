@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
+import { emailEligible } from "@/lib/contact-safety";
 import {
   resolveResendCreds,
   sendEmail,
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
     // Load the user's leads — must have an email and not be unsubscribed.
     const { data: leads, error: leadsErr } = await supabase
       .from("leads")
-      .select("id, owner_name, email, email_unsubscribed, address, city")
+      .select("id, owner_name, email, email_unsubscribed, email_consent_status, address, city")
       .eq("user_id", user.id)
       .in("id", leadIds);
     if (leadsErr) throw leadsErr;
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
     for (const lead of leads ?? []) {
       const email = String((lead as any).email || "").trim().toLowerCase();
       if (!email || !email.includes("@")) continue;
-      if ((lead as any).email_unsubscribed) continue;
+      if (!emailEligible(lead)) continue; // unknown consent is ineligible
       if (seen.has(email)) continue; // one email per address
       seen.add(email);
       audience.push({
@@ -112,7 +113,7 @@ export async function POST(req: Request) {
     }
     if (audience.length === 0) {
       throw new Error(
-        "None of the selected leads have a usable email address (or they've all unsubscribed)."
+        "No selected lead is an eligible opted-in/existing email contact with a usable address."
       );
     }
 

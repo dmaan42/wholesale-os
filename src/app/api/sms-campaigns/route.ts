@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
+import { smsEligible } from "@/lib/contact-safety";
 import {
   resolveTwilioSmsCreds,
   sendSms,
@@ -82,7 +83,7 @@ export async function POST(req: Request) {
     // per lookup, but it isn't stored on the lead). sms_unsubscribed covers STOP.
     const { data: leads, error: leadsErr } = await supabase
       .from("leads")
-      .select("id, owner_name, phone, sms_unsubscribed, address, city")
+      .select("id, owner_name, phone, sms_unsubscribed, sms_consent_status, do_not_call, address, city")
       .eq("user_id", user.id)
       .in("id", leadIds);
     if (leadsErr) throw leadsErr;
@@ -96,7 +97,7 @@ export async function POST(req: Request) {
       city: string;
     }[] = [];
     for (const lead of leads ?? []) {
-      if ((lead as any).sms_unsubscribed) continue;
+      if (!smsEligible(lead)) continue; // SMS requires recorded opt-in
       const e164 = toSmsE164((lead as any).phone || "");
       if (!e164) continue; // not a dialable number
       if (seen.has(e164)) continue; // one SMS per number
@@ -111,7 +112,7 @@ export async function POST(req: Request) {
     }
     if (audience.length === 0) {
       throw new Error(
-        "None of the selected leads have a usable mobile number (or they've all opted out)."
+        "No selected lead has recorded SMS opt-in and a usable mobile number."
       );
     }
 
