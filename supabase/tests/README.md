@@ -1,7 +1,7 @@
 # wholesaleOS staging database security tests
 
 `staging_security_tests.sql` is a staging-only, fake-data test harness for
-migrations 001-017. It refuses to run unless an explicit staging guard is
+migrations 001-018. It refuses to run unless an explicit staging guard is
 set, runs in one transaction, deletes its fake users/rows before commit,
 and can be re-run.
 
@@ -63,7 +63,12 @@ cannot leave orphan fake objects.
   duplicate delivered callbacks, and delivered never regresses.
 - Drive-photo metadata: private bucket and exactly the three authenticated
   own-folder policies (read/upload/delete). No Storage object is created.
-- Database-row cleanup verified; no storage cleanup is claimed.
+- 018 delete cascades: deleting a lead keeps and unlinks its contacts,
+  recipients, call logs, and skip-trace usage; deleting a campaign in
+  each channel cascades to its children and unlinks the call log; a
+  fully linked account then deletes cleanly through `auth.users`.
+  Missing-campaign inserts/moves and a cross-tenant campaign move stay
+  refused. Database-row cleanup verified; no storage cleanup is claimed.
 
 ## What it does not prove
 

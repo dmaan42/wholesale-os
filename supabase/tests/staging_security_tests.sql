@@ -798,13 +798,130 @@ begin
 end;
 $$;
 
--- ==================== 10 cleanup ====================
+-- ============ 10 delete cascades and cleanup ============
+-- 018 regression: staging cleanup originally failed here with P0001
+-- "campaign not found" while deleting fake auth.users, because 015
+-- demanded the campaign during a lead ON DELETE SET NULL update even
+-- when that campaign had already cascade-deleted. Prove each deletion
+-- shape explicitly, and that the narrow 018 skip refused nothing less.
 do $$
 declare
   a constant uuid := '10000000-0000-4000-8000-00000000000a';
   b constant uuid := '10000000-0000-4000-8000-00000000000b';
+  a_lead constant uuid := '20000000-0000-4000-8000-00000000000a';
+  b_lead constant uuid := '20000000-0000-4000-8000-00000000000b';
   v_count int;
+  v_refused boolean;
 begin
+  -- Server writer: the 018 skip is same-campaign lead-nulling only.
+  -- A null-lead insert into a missing campaign, a move to a missing
+  -- campaign with the lead nulled, and a move of B's linked contact
+  -- into A's campaign must all still be refused by the trigger.
+  v_refused := false;
+  begin
+    insert into public.campaign_contacts (campaign_id, lead_id)
+    values ('2d000000-0000-4000-8000-000000000099', null);
+  exception when raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'null-lead insert into a missing campaign accepted';
+  end if;
+  v_refused := false;
+  begin
+    update public.campaign_contacts
+       set campaign_id = '2d000000-0000-4000-8000-000000000099',
+           lead_id = null
+     where id = '24000000-0000-4000-8000-00000000000b';
+  exception when raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'move to a missing campaign with null lead accepted';
+  end if;
+  v_refused := false;
+  begin
+    update public.campaign_contacts
+       set campaign_id = '23000000-0000-4000-8000-00000000000a'
+     where id = '24000000-0000-4000-8000-00000000000b';
+  exception when raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'cross-tenant campaign move of a linked contact accepted';
+  end if;
+
+  -- Lead deletion: link A's call log to A's dialer campaign first, then
+  -- delete A's lead. Every child/history row survives with lead_id null.
+  update public.call_logs
+     set campaign_id = '23000000-0000-4000-8000-00000000000a'
+   where id = '22000000-0000-4000-8000-00000000000a';
+  delete from public.leads where id = a_lead;
+  select
+    (select count(*) from public.campaign_contacts
+      where id = '24000000-0000-4000-8000-00000000000a' and lead_id is null)
+    + (select count(*) from public.email_recipients
+        where id = '27000000-0000-4000-8000-00000000000a' and lead_id is null)
+    + (select count(*) from public.mail_pieces
+        where id = '29000000-0000-4000-8000-00000000000a' and lead_id is null)
+    + (select count(*) from public.sms_recipients
+        where id = '2b000000-0000-4000-8000-00000000000a' and lead_id is null)
+    + (select count(*) from public.call_logs
+        where user_id = a and lead_id is null)
+    + (select count(*) from public.skip_trace_usage
+        where user_id = a and lead_id is null)
+  into v_count;
+  if v_count <> 10 then
+    raise exception
+      'lead deletion did not keep and unlink all A rows (expected 10, got %)',
+      v_count;
+  end if;
+
+  -- Campaign deletion in all four channels cascades to the children;
+  -- the call log survives with its campaign link nulled.
+  delete from public.campaigns
+   where id = '23000000-0000-4000-8000-00000000000a';
+  delete from public.email_campaigns
+   where id = '26000000-0000-4000-8000-00000000000a';
+  delete from public.mail_campaigns
+   where id = '28000000-0000-4000-8000-00000000000a';
+  delete from public.sms_campaigns
+   where id = '2a000000-0000-4000-8000-00000000000a';
+  select
+    (select count(*) from public.campaign_contacts
+      where id = '24000000-0000-4000-8000-00000000000a')
+    + (select count(*) from public.email_recipients
+        where id = '27000000-0000-4000-8000-00000000000a')
+    + (select count(*) from public.mail_pieces
+        where id = '29000000-0000-4000-8000-00000000000a')
+    + (select count(*) from public.sms_recipients
+        where id = '2b000000-0000-4000-8000-00000000000a')
+  into v_count;
+  if v_count <> 0 then
+    raise exception 'campaign deletion left A child rows (%)', v_count;
+  end if;
+  select count(*) into v_count from public.call_logs
+   where id = '22000000-0000-4000-8000-00000000000a'
+     and campaign_id is null;
+  if v_count <> 1 then
+    raise exception 'campaign deletion did not unlink the surviving call log';
+  end if;
+
+  -- B is still fully linked, so the user deletion below really exercises
+  -- the 018 cascade order (lead SET NULL versus campaign cascade), not
+  -- an already-empty account.
+  select
+    (select count(*) from public.campaign_contacts where lead_id = b_lead)
+    + (select count(*) from public.email_recipients where lead_id = b_lead)
+    + (select count(*) from public.mail_pieces where lead_id = b_lead)
+    + (select count(*) from public.sms_recipients where lead_id = b_lead)
+    + (select count(*) from public.call_logs where lead_id = b_lead)
+    + (select count(*) from public.skip_trace_usage where lead_id = b_lead)
+  into v_count;
+  if v_count <> 6 then
+    raise exception 'B rows not fully linked before user deletion (%)', v_count;
+  end if;
+
   delete from public.public_leads
    where id in ('2c000000-0000-4000-8000-000000000001',
                 '2c000000-0000-4000-8000-000000000002');
@@ -813,8 +930,8 @@ begin
       or email in ('staging-a@example.invalid',
                    'staging-b@example.invalid');
 
-  -- Database rows only. This harness created no Storage object, so
-  -- there is no storage cleanup to claim here.
+  -- Database rows only, children included by fixed ID. This harness
+  -- created no Storage object, so there is no storage cleanup to claim.
   select
     (select count(*) from auth.users where id in (a, b))
     + (select count(*) from public.profiles where id in (a, b))
@@ -826,6 +943,18 @@ begin
     + (select count(*) from public.email_campaigns where user_id in (a, b))
     + (select count(*) from public.mail_campaigns where user_id in (a, b))
     + (select count(*) from public.sms_campaigns where user_id in (a, b))
+    + (select count(*) from public.campaign_contacts
+        where id in ('24000000-0000-4000-8000-00000000000a',
+                     '24000000-0000-4000-8000-00000000000b'))
+    + (select count(*) from public.email_recipients
+        where id in ('27000000-0000-4000-8000-00000000000a',
+                     '27000000-0000-4000-8000-00000000000b'))
+    + (select count(*) from public.mail_pieces
+        where id in ('29000000-0000-4000-8000-00000000000a',
+                     '29000000-0000-4000-8000-00000000000b'))
+    + (select count(*) from public.sms_recipients
+        where id in ('2b000000-0000-4000-8000-00000000000a',
+                     '2b000000-0000-4000-8000-00000000000b'))
     + (select count(*) from public.public_leads
         where id in ('2c000000-0000-4000-8000-000000000001',
                      '2c000000-0000-4000-8000-000000000002'))
@@ -834,7 +963,8 @@ begin
     raise exception 'fake staging rows remain after cleanup (%)', v_count;
   end if;
 
-  insert into wholesaleos_staging_results values ('10_cleanup');
+  insert into wholesaleos_staging_results
+    values ('10_delete_cascades_and_cleanup');
 end;
 $$;
 
