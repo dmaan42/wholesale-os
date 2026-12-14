@@ -33,7 +33,13 @@ async function withSignedPhotos(supabase: any, userId: string, rows: any[]) {
 // GET /api/drive/captures — list the signed-in user's driving-for-dollars leads.
 export async function GET(req: Request) {
   try {
+    requireFeature("drive");
     const { user, supabase } = await requireApiUser(req);
+    // The UI calls this before uploading a photo, so a switched-off
+    // tool can never leave an orphaned object in Storage.
+    if (new URL(req.url).searchParams.get("check") === "1") {
+      return NextResponse.json({ ok: true });
+    }
     const { data, error } = await supabase
       .from("leads")
       .select(
@@ -120,6 +126,66 @@ export async function POST(req: Request) {
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Failed to save capture" },
+      { status: err?.status || 500 }
+    );
+  }
+}
+
+// DELETE /api/drive/captures?id=<lead id> — delete one of the signed-in
+// user's own driving captures and its private photos. Photos go first:
+// if Storage refuses, the lead stays so the user can simply try again.
+export async function DELETE(req: Request) {
+  try {
+    requireFeature("drive");
+    const { user, supabase } = await requireApiUser(req);
+    const id = new URL(req.url).searchParams.get("id") || "";
+    if (!id) {
+      return NextResponse.json({ error: "Capture id is required." }, { status: 400 });
+    }
+    const { data: lead, error: loadError } = await supabase
+      .from("leads")
+      .select("id, photo_urls")
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .eq("source", DRIVE_SOURCE)
+      .single();
+    if (loadError || !lead) {
+      return NextResponse.json({ error: "Capture not found." }, { status: 404 });
+    }
+    const paths = [
+      ...new Set(
+        ((lead as any).photo_urls ?? [])
+          .map((value: unknown) => ownPath(value, user.id))
+          .filter(Boolean) as string[]
+      ),
+    ];
+    if (paths.length) {
+      const { error: storageError } = await supabase.storage
+        .from("drive-photos")
+        .remove(paths);
+      if (storageError) {
+        return NextResponse.json(
+          { error: "The photo could not be deleted, so the capture was kept. Please try again." },
+          { status: 500 }
+        );
+      }
+    }
+    const { error: deleteError } = await supabase
+      .from("leads")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .eq("source", DRIVE_SOURCE);
+    if (deleteError) {
+      return NextResponse.json(
+        { error: "The photo was deleted, but the capture could not be removed. Please try again." },
+        { status: 500 }
+      );
+    }
+    return NextResponse.json({ ok: true });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err?.message || "Failed to delete capture" },
       { status: err?.status || 500 }
     );
   }

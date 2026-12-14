@@ -24,6 +24,7 @@ import {
 } from "@/lib/db";
 
 const TRIAL_DAYS = 14;
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/$/, "");
 
 function trialDaysLeft(p: Profile | null): number | null {
   if (!p) return null;
@@ -552,7 +553,10 @@ export default function SettingsPage() {
               New to ElevenLabs? Sign up at elevenlabs.io, create a Conversational
               AI agent, import your Twilio phone number, then paste the API key,
               agent ID, and phone number ID above. Set the agent's post-call
-              webhook to https://www.realestatesolutionz.com/api/elevenlabs-webhook
+              webhook to{" "}
+              {APP_URL
+                ? `${APP_URL}/api/elevenlabs-webhook?secret=<VOICE_WEBHOOK_SECRET>`
+                : "this app's /api/elevenlabs-webhook address (with the required webhook secret)"}
             </p>
           </div>
 

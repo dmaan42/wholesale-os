@@ -13,7 +13,8 @@ import {
   type AgentStep,
   type LeadContext,
 } from "@/lib/own-agent";
-import { isValidTwilioSignature } from "@/lib/own-dialer";
+import { isValidOwnTwilioRequest } from "@/lib/own-dialer";
+import { featureEnabled } from "@/lib/feature-flags";
 
 export const runtime = "nodejs";
 
@@ -101,6 +102,9 @@ function isAgentStep(v: string | null): v is AgentStep {
 }
 
 export async function POST(req: Request) {
+  if (!featureEnabled("dialer")) {
+    return new NextResponse("This tool isn't turned on yet.", { status: 503 });
+  }
   const url = new URL(req.url);
   const callLogId = url.searchParams.get("callLogId") || "";
   const stepParam = url.searchParams.get("step");
@@ -126,23 +130,9 @@ export async function POST(req: Request) {
     );
   }
 
-  // Optional Twilio signature enforcement (see own-dialer.ts). Off by
-  // default so proxy URL rewriting can't break legitimate callbacks.
-  if (process.env.OWN_DIALER_ENFORCE_SIGNATURE === "true") {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("twilio_auth_token")
-      .eq("id", (log as any).user_id)
-      .single();
-    const token = (profile as any)?.twilio_auth_token as string | undefined;
-    const signature = req.headers.get("x-twilio-signature") || "";
-    if (
-      token &&
-      signature &&
-      !isValidTwilioSignature(token, req.url, fields, signature)
-    ) {
-      return new NextResponse("Invalid Twilio signature", { status: 403 });
-    }
+  // Always verify Twilio before any write or spoken lead context.
+  if (!(await isValidOwnTwilioRequest(supabase, (log as any).user_id, req, fields))) {
+    return new NextResponse("Invalid Twilio signature", { status: 403 });
   }
 
   // Greeting context: DB first, dial-time query params as fallback.

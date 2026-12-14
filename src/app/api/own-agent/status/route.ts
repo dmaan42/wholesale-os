@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { featureEnabled } from "@/lib/feature-flags";
+import { isValidOwnTwilioRequest } from "@/lib/own-dialer";
 
 export const runtime = "nodejs";
 
@@ -42,6 +44,9 @@ function terminalReason(raw: string, duration: number): string {
 }
 
 export async function POST(req: Request) {
+  if (!featureEnabled("dialer")) {
+    return NextResponse.json({ error: "This tool isn't turned on yet." }, { status: 503 });
+  }
   const form = await req.formData().catch(() => new FormData());
   const fields: Record<string, string> = {};
   form.forEach((v, k) => {
@@ -61,13 +66,16 @@ export async function POST(req: Request) {
   );
   const { data: log } = await supabase
     .from("call_logs")
-    .select("id, campaign_id, status, outcome, summary")
+    .select("id, user_id, campaign_id, status, outcome, summary")
     .eq("provider_call_id", callSid)
     .eq("provider", "own-dialer")
     .order("created_at", { ascending: false })
     .limit(1)
     .single();
   if (!log) return NextResponse.json({ received: true });
+  if (!(await isValidOwnTwilioRequest(supabase, (log as any).user_id, req, fields))) {
+    return NextResponse.json({ error: "Invalid Twilio signature" }, { status: 403 });
+  }
 
   const update: Record<string, unknown> = {
     status,

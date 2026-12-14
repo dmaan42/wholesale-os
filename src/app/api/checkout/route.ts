@@ -17,8 +17,21 @@ export async function POST(req: Request) {
     const { data: profile } = await getServiceSupabase()
       .from("profiles").select("stripe_customer_id").eq("id", user.id).single();
     const customer = (profile as any)?.stripe_customer_id || undefined;
-    const appUrl = (process.env.NEXT_PUBLIC_APP_URL ||
-      "https://wholesale-os-amber.vercel.app").replace(/\/$/, "");
+    // No fallback domain: sending a paying customer to some other
+    // deployment would be worse than billing simply not being ready.
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/$/, "");
+    let parsedAppUrl: URL;
+    try {
+      parsedAppUrl = new URL(appUrl);
+    } catch {
+      throw new Error("Billing isn't set up yet.");
+    }
+    if (
+      parsedAppUrl.protocol !== "https:" &&
+      !(parsedAppUrl.protocol === "http:" && parsedAppUrl.hostname === "localhost")
+    ) {
+      throw new Error("Billing isn't set up yet.");
+    }
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       line_items: [{ price, quantity: 1 }],

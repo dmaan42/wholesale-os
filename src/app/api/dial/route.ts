@@ -96,7 +96,7 @@ export async function POST(req: Request) {
     // ElevenLabs dashboard (per-agent webhook URL), not per call. Point the
     // agent's webhook at:
     //   https://<your-app>/api/elevenlabs-webhook
-    // (optionally with ?secret=<VOICE_WEBHOOK_SECRET>).
+    // with ?secret=<VOICE_WEBHOOK_SECRET> (required).
     // Dynamic variables below personalize this specific call's agent prompt.
     const elevenData = await createElevenLabsCall(creds, {
       customerNumber: e164,

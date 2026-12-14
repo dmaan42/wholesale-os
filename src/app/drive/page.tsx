@@ -121,6 +121,7 @@ export default function DrivePage() {
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
   const [savedFlash, setSavedFlash] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -242,7 +243,17 @@ export default function DrivePage() {
     }
     setError("");
     setStage("saving");
+    let uploadedPath: string | null = null;
     try {
+      // Check the tool is on before uploading anything, so a switched-off
+      // Drive can never leave an orphaned photo in Storage.
+      const check = await fetch("/api/drive/captures?check=1", {
+        headers: authHeaders(session),
+      });
+      if (!check.ok) {
+        const data = await check.json().catch(() => ({}));
+        throw new Error(data.error || "This tool isn't turned on yet.");
+      }
       // 1) Upload the photo to the user's own drive-photos folder.
       let photoUrls: string[] = [];
       if (photoBlob) {
@@ -254,6 +265,7 @@ export default function DrivePage() {
         // Private photo: save only its path; the server hands back a
         // short-lived viewing link when this user loads their captures.
         photoUrls = [path];
+        uploadedPath = path;
       }
 
       // 2) Save the lead.
@@ -281,8 +293,31 @@ export default function DrivePage() {
       setTimeout(() => setSavedFlash(""), 4000);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e: any) {
+      // Best effort: do not leave the photo behind if saving the lead failed.
+      if (uploadedPath) {
+        await getSupabase().storage.from("drive-photos").remove([uploadedPath]).catch(() => null);
+      }
       setError(e.message || "Save failed");
       setStage("ready");
+    }
+  };
+
+  const deleteCapture = async (capture: Capture) => {
+    if (!window.confirm(`Delete the capture for ${capture.address}? Its photo will be deleted too.`)) return;
+    setError("");
+    setDeletingId(capture.id);
+    try {
+      const res = await fetch(`/api/drive/captures?id=${encodeURIComponent(capture.id)}`, {
+        method: "DELETE",
+        headers: authHeaders(session),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Delete failed");
+      setCaptures((prev) => prev.filter((c) => c.id !== capture.id));
+    } catch (e: any) {
+      setError(e.message || "Delete failed");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -450,6 +485,13 @@ export default function DrivePage() {
                               ? new Date(c.captured_at).toLocaleDateString()
                               : ""}
                           </span>
+                          <button
+                            onClick={() => deleteCapture(c)}
+                            disabled={deletingId === c.id}
+                            className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            {deletingId === c.id ? "Deleting…" : "Delete"}
+                          </button>
                           <Link
                             href="/leads"
                             className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-slate-700"

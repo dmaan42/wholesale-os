@@ -222,11 +222,10 @@ export async function createOwnDialerCall(
 }
 
 /**
- * Validate an X-Twilio-Signature header (Twilio's HMAC-SHA1 scheme).
- * Callers should enforce this only when OWN_DIALER_ENFORCE_SIGNATURE=true,
- * because the public URL Twilio called must match req.url exactly and
- * proxy rewriting can otherwise break legitimate callbacks. When the
- * flag is on, a bad signature is a hard reject.
+ * Validate an X-Twilio-Signature header (Twilio's HMAC-SHA1 scheme):
+ * HMAC-SHA1 over the exact URL Twilio requested, with POST fields
+ * appended in sorted key order. This is always enforced for own-dialer
+ * callbacks; there is no opt-in switch.
  */
 export function isValidTwilioSignature(
   authToken: string,
@@ -250,4 +249,59 @@ export function isValidTwilioSignature(
 /** Constant-time-ish helper kept for tests/consumers; not a secret. */
 export function sha1Hex(value: string): string {
   return createHash("sha1").update(value).digest("hex");
+}
+
+/**
+ * Verify an own-dialer callback against the Twilio account that placed
+ * the call (the call owner's profile credentials, with the same server
+ * env fallback used at dial time). Missing credentials, a missing or
+ * mismatched AccountSid, a missing signature, or a bad signature all
+ * return false, and callers must write nothing.
+ *
+ * Twilio signs the public URL it requested. We try req.url and, in case
+ * a proxy rewrote the host, the same path/query on the configured
+ * NEXT_PUBLIC_APP_URL. Either still requires a valid HMAC, so this does
+ * not weaken authentication. A real Twilio call in staging is still the
+ * proof that the deployed proxy presents one of those URLs.
+ */
+export async function isValidOwnTwilioRequest(
+  supabase: SupabaseClient,
+  userId: string,
+  req: Request,
+  params: Record<string, string>
+): Promise<boolean> {
+  const signature = req.headers.get("x-twilio-signature") || "";
+  if (!userId || !signature || !params.AccountSid) return false;
+  const { data } = await supabase
+    .from("profiles")
+    .select("twilio_account_sid, twilio_auth_token")
+    .eq("id", userId)
+    .single();
+  const accountSid =
+    (data?.twilio_account_sid as string | undefined) ||
+    process.env.TWILIO_ACCOUNT_SID ||
+    "";
+  const authToken =
+    (data?.twilio_auth_token as string | undefined) ||
+    process.env.TWILIO_AUTH_TOKEN ||
+    "";
+  if (!accountSid || !authToken || params.AccountSid !== accountSid) {
+    return false;
+  }
+  const candidates = new Set<string>([req.url]);
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || "")
+    .trim()
+    .replace(/\/$/, "");
+  if (configured) {
+    try {
+      const requested = new URL(req.url);
+      new URL(configured); // ignore a malformed configured URL
+      candidates.add(`${configured}${requested.pathname}${requested.search}`);
+    } catch {
+      // req.url remains the only candidate.
+    }
+  }
+  return [...candidates].some((url) =>
+    isValidTwilioSignature(authToken, url, params, signature)
+  );
 }

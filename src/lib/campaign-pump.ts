@@ -143,7 +143,7 @@ export async function pumpCampaign(
 
   // Note: ElevenLabs post-call webhooks are configured on the agent in the
   // ElevenLabs dashboard (not per call). The webhook endpoint is:
-  //   <app-origin>/api/elevenlabs-webhook[?secret=<VOICE_WEBHOOK_SECRET>]
+  //   <app-origin>/api/elevenlabs-webhook?secret=<VOICE_WEBHOOK_SECRET> (required)
   // Configure it once on the agent; no per-call webhook needed here.
 
   let reconciled = 0;
