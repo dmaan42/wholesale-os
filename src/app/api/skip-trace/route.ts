@@ -8,6 +8,7 @@ import {
   SKIP_TRACE_COST_CENTS_PER_MATCH,
   type SkipTraceResult,
 } from "@/lib/batchdata";
+import { getServiceSupabase } from "@/lib/server-supabase";
 
 export const runtime = "nodejs";
 
@@ -126,13 +127,21 @@ export async function POST(req: Request) {
       await supabase.from("leads").update(updates).eq("id", leadId);
     }
 
-    // Log usage for billing: metered per matched person record.
+    // Log usage for billing: metered per matched person record. Migration
+    // 005 refuses direct client writes, so this one server write uses the
+    // service role with the JWT-verified user and the lead already fetched
+    // through that user's RLS. Migration 016's trigger re-checks ownership.
+    // A metering failure is logged, not turned into a failed skip trace:
+    // the provider lookup already happened and retrying could bill twice.
     const costCents = result.matchedCount * SKIP_TRACE_COST_CENTS_PER_MATCH;
-    await supabase.from("skip_trace_usage").insert({
-      user_id: user.id,
-      lead_id: leadId,
-      cost_cents: costCents,
-    });
+    const { error: usageErr } = await getServiceSupabase()
+      .from("skip_trace_usage")
+      .insert({
+        user_id: user.id,
+        lead_id: lead.id,
+        cost_cents: costCents,
+      });
+    if (usageErr) console.error("Skip-trace usage was not recorded", usageErr);
 
     return NextResponse.json({
       ok: true,

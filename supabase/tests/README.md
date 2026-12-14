@@ -1,7 +1,7 @@
 # wholesaleOS staging database security tests
 
 `staging_security_tests.sql` is a staging-only, fake-data test harness for
-migrations 001-015. It refuses to run unless an explicit staging guard is
+migrations 001-016. It refuses to run unless an explicit staging guard is
 set, runs in one transaction, deletes its fake users/rows before commit,
 and can be re-run.
 
@@ -35,8 +35,10 @@ failed run cannot report PASS and leaves no fake rows behind.
 - Two fake accounts: User A cannot read, update, or delete User B's profile,
   leads (including photo metadata), buyers, call logs, dialer/email/mail/SMS
   campaigns or recipients/contacts, or skip-trace usage.
-- Cross-tenant `lead_id` links refused in campaign contacts and
-  email/mail/SMS recipients.
+- Cross-tenant `lead_id` links refused in campaign contacts,
+  email/mail/SMS recipients, call logs, and skip-trace usage. The last two
+  are also tested as a server writer (inserts and updates), with legitimate
+  own-lead and no-lead rows accepted.
 - Profile protections: own name editable; subscription, email, Stripe ID,
   and provider secrets not changeable by the client; secret columns not
   readable back.
@@ -58,10 +60,3 @@ wiring, feature flags, consent/DNC dispatch gates in app code, or anything
 about production. Those remain separate app-level staging tests before
 merge. Provider keys also remain plaintext at rest; this harness only
 proves clients cannot read or change them directly.
-
-Known gap intentionally not asserted here: migration 015 tenant-triggers
-recipient/contact `lead_id`s, but `call_logs.lead_id` and
-`skip_trace_usage.lead_id` have no equivalent cross-tenant trigger. A
-client who already knows another tenant's lead UUID could link it from
-their own call log (they still cannot read that lead). Fix in a forward
-migration, then add the assertion here.

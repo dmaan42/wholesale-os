@@ -323,6 +323,7 @@ $$;
 do $$
 declare
   a constant uuid := '10000000-0000-4000-8000-00000000000a';
+  a_lead constant uuid := '20000000-0000-4000-8000-00000000000a';
   b_lead constant uuid := '20000000-0000-4000-8000-00000000000b';
   r record;
   v_refused boolean;
@@ -356,9 +357,73 @@ begin
     end if;
   end loop;
 
+  -- Migration 016, client path: A cannot link B's lead from A's call log,
+  -- but ordinary own-lead and no-lead call logs still work.
+  v_refused := false;
+  begin
+    insert into public.call_logs (user_id, lead_id) values (a, b_lead);
+  exception when insufficient_privilege or raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'cross-tenant lead_id accepted in call_logs for client';
+  end if;
+  insert into public.call_logs (id, user_id, lead_id) values
+    ('22000000-0000-4000-8000-0000000000a1', a, a_lead),
+    ('22000000-0000-4000-8000-0000000000a2', a, null);
+
   execute 'reset role';
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
+
+  -- Server path (SQL Editor role stands in for service role, which bypasses
+  -- RLS): the 016 triggers themselves must refuse cross-tenant inserts and
+  -- updates in both tables. This matters most for skip_trace_usage, whose
+  -- client writes were already refused by 005.
+  for r in
+    select * from (values ('call_logs'), ('skip_trace_usage')) as t(tbl)
+  loop
+    v_refused := false;
+    begin
+      execute format(
+        'insert into public.%I (user_id, lead_id) values ($1, $2)', r.tbl)
+        using a, b_lead;
+    exception when raise_exception then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception
+        'cross-tenant lead_id accepted in % for server writer', r.tbl;
+    end if;
+  end loop;
+
+  v_refused := false;
+  begin
+    update public.call_logs set lead_id = b_lead
+     where id = '22000000-0000-4000-8000-0000000000a1';
+  exception when raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'call_logs update to cross-tenant lead accepted';
+  end if;
+  v_refused := false;
+  begin
+    update public.skip_trace_usage set lead_id = b_lead
+     where id = '25000000-0000-4000-8000-00000000000a';
+  exception when raise_exception then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'skip_trace_usage update to cross-tenant lead accepted';
+  end if;
+
+  -- Legitimate server-written usage: own lead, and no lead after a lead is
+  -- removed, both remain valid.
+  insert into public.skip_trace_usage (id, user_id, lead_id) values
+    ('25000000-0000-4000-8000-0000000000a1', a, a_lead),
+    ('25000000-0000-4000-8000-0000000000a2', a, null);
+
   insert into wholesaleos_staging_results
     values ('05_cross_tenant_lead_links_refused');
 end;
