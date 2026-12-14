@@ -1,34 +1,39 @@
-import Stripe from "stripe"
-import { NextResponse } from "next/server"
+import Stripe from "stripe";
+import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/api-auth";
+import { getServiceSupabase } from "@/lib/server-supabase";
 
-function getStripe() {
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) throw new Error("STRIPE_SECRET_KEY is not configured");
-  return new Stripe(key);
-}
+export const runtime = "nodejs";
 
-export async function POST() {
-try {
-const stripe = getStripe();
-const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://wholesale-os-amber.vercel.app").replace(/\/$/, "");
-const session = await stripe.checkout.sessions.create({
-mode: "subscription",
-line_items: [
-{
-price: process.env.STRIPE_PRICE_ID as string,
-quantity: 1,
-},
-],
-success_url: `${appUrl}/dashboard?paid=1`,
-cancel_url: `${appUrl}/settings`,
-});
-
-return NextResponse.json({ url: session.url });
-} catch (error) {
-console.error(error);
-return NextResponse.json(
-{ error: "Unable to create checkout session" },
-{ status: 500 }
-);
-}
+// Checkout is always tied to the signed-in account, so paying can never
+// activate somebody else (or nobody) because an email was typed differently.
+export async function POST(req: Request) {
+  try {
+    const { user } = await requireApiUser(req);
+    const key = process.env.STRIPE_SECRET_KEY;
+    const price = process.env.STRIPE_PRICE_ID;
+    if (!key || !price) throw new Error("Billing isn't set up yet.");
+    const stripe = new Stripe(key);
+    const { data: profile } = await getServiceSupabase()
+      .from("profiles").select("stripe_customer_id").eq("id", user.id).single();
+    const customer = (profile as any)?.stripe_customer_id || undefined;
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL ||
+      "https://wholesale-os-amber.vercel.app").replace(/\/$/, "");
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ price, quantity: 1 }],
+      client_reference_id: user.id,
+      metadata: { supabase_user_id: user.id },
+      subscription_data: { metadata: { supabase_user_id: user.id } },
+      ...(customer ? { customer } : { customer_email: user.email }),
+      success_url: `${appUrl}/dashboard?paid=1`,
+      cancel_url: `${appUrl}/settings`,
+    });
+    return NextResponse.json({ url: session.url });
+  } catch (error: any) {
+    return NextResponse.json(
+      { error: error?.status === 401 ? "Please sign in first." : "Unable to create checkout session" },
+      { status: error?.status || 500 }
+    );
+  }
 }

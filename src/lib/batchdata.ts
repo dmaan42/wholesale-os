@@ -17,6 +17,7 @@
  *   (meta.resultsFound), billed at the 1-record minimum.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 
 const BATCHDATA_BASE = "https://api.batchdata.com";
 
@@ -35,7 +36,7 @@ export async function resolveBatchDataCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<BatchDataCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("batchdata_api_key")
     .eq("id", userId)

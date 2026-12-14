@@ -10,6 +10,7 @@
  * Auth: `authorization: <api_key>` header (no Bearer prefix).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 
 const BLAND_BASE = "https://api.bland.ai/v1";
 
@@ -27,7 +28,7 @@ export async function resolveBlandCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<BlandCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("bland_api_key, bland_from_number")
     .eq("id", userId)

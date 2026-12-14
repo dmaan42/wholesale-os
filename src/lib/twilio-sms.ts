@@ -20,6 +20,7 @@
  * and cannot be automated.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 import { createHmac, timingSafeEqual } from "crypto";
 import { toE164 } from "./elevenlabs";
 
@@ -53,7 +54,7 @@ export async function resolveTwilioSmsCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<TwilioSmsCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("twilio_account_sid, twilio_auth_token, twilio_phone_number")
     .eq("id", userId)

@@ -107,20 +107,14 @@ export default function SettingsPage() {
       getProfile()
         .then((p) => {
           setProfile(p);
-          setApiKey(p?.elevenLabsApiKey ?? "");
           setAgentId(p?.elevenLabsAgentId ?? "");
           setPhoneNumberId(p?.elevenLabsPhoneNumberId ?? "");
           setTwilioSid(p?.twilioAccountSid ?? "");
-          setTwilioToken(p?.twilioAuthToken ?? "");
           setTwilioCaller(p?.twilioCallerNumber ?? "");
-          setBatchKey(p?.batchdataApiKey ?? "");
-          setResendKey(p?.resendApiKey ?? "");
           setResendFromEmail(p?.resendFromEmail ?? "");
           setResendFromName(p?.resendFromName ?? "");
           setBusinessAddress(p?.businessAddress ?? "");
-          setLobKey(p?.lobApiKey ?? "");
           setTwilioSid(p?.twilioAccountSid ?? "");
-          setTwilioToken(p?.twilioAuthToken ?? "");
           setTwilioNumber(p?.twilioPhoneNumber ?? "");
         })
         .catch(() => {});
@@ -173,14 +167,14 @@ export default function SettingsPage() {
 
   const saveElevenLabs = async () => {
     setElevenMsg("");
-    if (!apiKey.trim() || !agentId.trim() || !phoneNumberId.trim()) {
+    if ((!apiKey.trim() && !profile?.elevenLabsConfigured) || !agentId.trim() || !phoneNumberId.trim()) {
       setElevenMsg("Fill in all three fields.");
       return;
     }
     setElevenSaving(true);
     try {
       await updateElevenLabsKeys({
-        apiKey: apiKey.trim(),
+        apiKey: apiKey.trim() || undefined,
         agentId: agentId.trim(),
         phoneNumberId: phoneNumberId.trim(),
       });
@@ -196,7 +190,7 @@ export default function SettingsPage() {
 
   const saveTwilio = async () => {
     setTwilioMsg("");
-    if (!twilioSid.trim() || !twilioToken.trim() || !twilioCaller.trim()) {
+    if (!twilioSid.trim() || (!twilioToken.trim() && !profile?.twilioConfigured) || !twilioCaller.trim()) {
       setTwilioMsg("Fill in all three fields.");
       return;
     }
@@ -204,7 +198,7 @@ export default function SettingsPage() {
     try {
       await updateTwilioKeys({
         accountSid: twilioSid.trim(),
-        authToken: twilioToken.trim(),
+        authToken: twilioToken.trim() || undefined,
         callerNumber: twilioCaller.trim(),
       });
       const p = await getProfile();
@@ -237,13 +231,13 @@ export default function SettingsPage() {
 
   const saveBatchData = async () => {
     setBatchMsg("");
-    if (!batchKey.trim()) {
+    if (!batchKey.trim() && !profile?.batchdataConfigured) {
       setBatchMsg("Paste your BatchData API key first.");
       return;
     }
     setBatchSaving(true);
     try {
-      await updateBatchDataKey(batchKey.trim());
+      if (batchKey.trim()) await updateBatchDataKey(batchKey.trim());
       const p = await getProfile();
       setProfile(p);
       setBatchMsg("✓ BatchData account connected.");
@@ -272,7 +266,7 @@ export default function SettingsPage() {
 
   const saveResend = async () => {
     setResendMsg("");
-    if (!resendKey.trim()) {
+    if (!resendKey.trim() && !profile?.resendConfigured) {
       setResendMsg("Paste your Resend API key first.");
       return;
     }
@@ -287,7 +281,7 @@ export default function SettingsPage() {
     setResendSaving(true);
     try {
       await updateResendSettings({
-        apiKey: resendKey.trim(),
+        apiKey: resendKey.trim() || undefined,
         fromEmail: resendFromEmail.trim(),
         fromName: resendFromName.trim() || null,
         businessAddress: businessAddress.trim(),
@@ -323,13 +317,13 @@ export default function SettingsPage() {
 
   const saveLob = async () => {
     setLobMsg("");
-    if (!lobKey.trim()) {
+    if (!lobKey.trim() && !profile?.lobConfigured) {
       setLobMsg("Paste your Lob API key first.");
       return;
     }
     setLobSaving(true);
     try {
-      await updateLobKey(lobKey.trim());
+      if (lobKey.trim()) await updateLobKey(lobKey.trim());
       const p = await getProfile();
       setProfile(p);
       const testMode = lobKey.trim().startsWith("test_");
@@ -347,7 +341,7 @@ export default function SettingsPage() {
 
   const saveTwilioSms = async () => {
     setTwilioMsg("");
-    if (!twilioSid.trim() || !twilioToken.trim()) {
+    if (!twilioSid.trim() || (!twilioToken.trim() && !profile?.twilioConfigured)) {
       setTwilioMsg("Paste your Twilio Account SID and Auth Token first.");
       return;
     }
@@ -355,7 +349,7 @@ export default function SettingsPage() {
     try {
       await updateTwilioSmsSettings({
         accountSid: twilioSid.trim(),
-        authToken: twilioToken.trim(),
+        authToken: twilioToken.trim() || undefined,
         phoneNumber: twilioNumber.trim() || null,
       });
       const p = await getProfile();
@@ -512,7 +506,7 @@ export default function SettingsPage() {
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="API key from elevenlabs.io/app/settings/api-keys"
+                  placeholder={profile?.elevenLabsConfigured ? "Saved — leave blank to keep it" : "API key from elevenlabs.io/app/settings/api-keys"}
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
                 />
               </div>
@@ -594,7 +588,7 @@ export default function SettingsPage() {
                   type="password"
                   value={twilioToken}
                   onChange={(e) => setTwilioToken(e.target.value)}
-                  placeholder="Auth Token from Twilio Console (click the eye icon to reveal it)"
+                  placeholder={profile?.twilioConfigured ? "Saved — leave blank to keep it" : "Auth Token from Twilio Console (click the eye icon to reveal it)"}
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
                 />
               </div>
@@ -667,7 +661,7 @@ export default function SettingsPage() {
                 type="password"
                 value={batchKey}
                 onChange={(e) => setBatchKey(e.target.value)}
-                placeholder="API key from batchdata.com dashboard"
+                placeholder={profile?.batchdataConfigured ? "Saved — leave blank to keep it" : "API key from batchdata.com dashboard"}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
               />
             </div>
@@ -720,7 +714,7 @@ export default function SettingsPage() {
                   type="password"
                   value={resendKey}
                   onChange={(e) => setResendKey(e.target.value)}
-                  placeholder="API key from resend.com dashboard"
+                  placeholder={profile?.resendConfigured ? "Saved — leave blank to keep it" : "API key from resend.com dashboard"}
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
                 />
               </div>
@@ -808,7 +802,7 @@ export default function SettingsPage() {
                 type="password"
                 value={lobKey}
                 onChange={(e) => setLobKey(e.target.value)}
-                placeholder="API key from dashboard.lob.com"
+                placeholder={profile?.lobConfigured ? "Saved — leave blank to keep it" : "API key from dashboard.lob.com"}
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
               />
             </div>
@@ -893,7 +887,7 @@ export default function SettingsPage() {
                   type="password"
                   value={twilioToken}
                   onChange={(e) => setTwilioToken(e.target.value)}
-                  placeholder="Auth token from console.twilio.com"
+                  placeholder={profile?.twilioConfigured ? "Saved — leave blank to keep it" : "Auth token from console.twilio.com"}
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm"
                 />
               </div>

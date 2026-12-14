@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
 import { toE164, resolveElevenLabsCreds } from "@/lib/elevenlabs";
 import { resolveOwnDialerCreds } from "@/lib/own-dialer";
@@ -46,12 +47,13 @@ export async function POST(req: Request) {
     null;
 
   try {
+    requireFeature("dialer");
     const auth = await requireApiUser(req);
     supabase = auth.supabase;
     const { user } = auth;
 
     // Paywall: launching campaigns requires an active subscription or trial.
-    await requireActiveSubscription(supabase, user.id);
+    await requireActiveSubscription(supabase, user.id, user.email);
 
     const body = await req.json().catch(() => ({}));
     const provider =

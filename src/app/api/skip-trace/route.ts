@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
 import {
   resolveBatchDataCreds,
@@ -50,11 +51,12 @@ export async function GET(req: Request) {
 // the user pick which number to keep.
 export async function POST(req: Request) {
   try {
+    requireFeature("data");
     const { user, supabase } = await requireApiUser(req);
 
     // Paywall: skip tracing is a chargeable action.
     try {
-      await requireActiveSubscription(supabase, user.id);
+      await requireActiveSubscription(supabase, user.id, user.email);
     } catch (e: any) {
       return NextResponse.json(
         { error: e.message },

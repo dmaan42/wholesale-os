@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
 import { resolveBatchDataCreds, getComps } from "@/lib/batchdata";
 
@@ -29,11 +30,12 @@ export const runtime = "nodejs";
 // }
 export async function POST(req: Request) {
   try {
+    requireFeature("data");
     const { user, supabase } = await requireApiUser(req);
 
     // Paywall: comp lookups cost the user money per BatchData record.
     try {
-      await requireActiveSubscription(supabase, user.id);
+      await requireActiveSubscription(supabase, user.id, user.email);
     } catch (e: any) {
       return NextResponse.json(
         { error: e.message },

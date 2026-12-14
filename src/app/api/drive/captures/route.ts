@@ -1,9 +1,34 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/api-auth";
+import { requireFeature } from "@/lib/feature-flags";
 
 export const runtime = "nodejs";
 
 const DRIVE_SOURCE = "driving-for-dollars";
+
+/** Stored values are private object paths. Legacy public URLs are reduced
+ * to their path; anything outside the user's own folder is dropped. */
+function ownPath(value: unknown, userId: string): string | null {
+  let path = String(value || "").trim();
+  const marker = "/drive-photos/";
+  if (path.includes(marker)) path = decodeURIComponent(path.split(marker)[1].split("?")[0]);
+  return path.startsWith(`${userId}/`) && !path.includes("..") ? path : null;
+}
+
+async function withSignedPhotos(supabase: any, userId: string, rows: any[]) {
+  return Promise.all(rows.map(async (row) => ({
+    ...row,
+    photo_urls: (await Promise.all(
+      (row.photo_urls ?? []).map(async (value: unknown) => {
+        const path = ownPath(value, userId);
+        if (!path) return null;
+        const { data } = await supabase.storage
+          .from("drive-photos").createSignedUrl(path, 3600);
+        return data?.signedUrl ?? null;
+      })
+    )).filter(Boolean),
+  })));
+}
 
 // GET /api/drive/captures — list the signed-in user's driving-for-dollars leads.
 export async function GET(req: Request) {
@@ -18,7 +43,7 @@ export async function GET(req: Request) {
       .eq("source", DRIVE_SOURCE)
       .order("captured_at", { ascending: false, nullsFirst: false });
     if (error) throw error;
-    return NextResponse.json({ captures: data ?? [] });
+    return NextResponse.json({ captures: await withSignedPhotos(supabase, user.id, data ?? []) });
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Failed to load captures" },
@@ -31,6 +56,7 @@ export async function GET(req: Request) {
 // Body: { address, city, state, zip, photoUrls, tags, latitude, longitude, notes }
 export async function POST(req: Request) {
   try {
+    requireFeature("drive");
     const { user, supabase } = await requireApiUser(req);
     const body = await req.json().catch(() => ({}));
 
@@ -46,7 +72,7 @@ export async function POST(req: Request) {
     }
 
     const photoUrls = Array.isArray(body.photoUrls)
-      ? body.photoUrls.map((u: unknown) => String(u)).filter(Boolean).slice(0, 5)
+      ? body.photoUrls.map((u: unknown) => ownPath(u, user.id)).filter(Boolean).slice(0, 5)
       : [];
     const tags = Array.isArray(body.tags)
       ? body.tags.map((t: unknown) => String(t)).filter(Boolean).slice(0, 12)
@@ -90,7 +116,7 @@ export async function POST(req: Request) {
       )
       .single();
     if (error || !data) throw error || new Error("Insert failed");
-    return NextResponse.json({ capture: data });
+    return NextResponse.json({ capture: (await withSignedPhotos(supabase, user.id, [data]))[0] });
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Failed to save capture" },

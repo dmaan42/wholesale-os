@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
@@ -9,10 +10,11 @@ export const runtime = "nodejs";
 // Returns: { ok: true, leadIds: string[], created: number }
 export async function POST(req: Request) {
   try {
+    requireFeature("data");
     const { user, supabase } = await requireApiUser(req);
 
     try {
-      await requireActiveSubscription(supabase, user.id);
+      await requireActiveSubscription(supabase, user.id, user.email);
     } catch (e: any) {
       return NextResponse.json(
         { error: e.message },

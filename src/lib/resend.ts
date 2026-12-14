@@ -13,6 +13,7 @@
  *   body: { from, to: [email], subject, html }
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 
 const RESEND_BASE = "https://api.resend.com";
 
@@ -34,7 +35,7 @@ export async function resolveResendCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<ResendCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("resend_api_key, resend_from_email, resend_from_name, business_address")
     .eq("id", userId)

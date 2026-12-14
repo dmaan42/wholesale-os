@@ -18,6 +18,7 @@
  * prints or mails anything (and never charges).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 
 const LOB_BASE = "https://api.lob.com/v1";
 
@@ -38,7 +39,7 @@ export async function resolveLobCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<LobCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("lob_api_key")
     .eq("id", userId)

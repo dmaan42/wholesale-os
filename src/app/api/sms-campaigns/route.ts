@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
 import { smsEligible } from "@/lib/contact-safety";
 import {
@@ -46,12 +47,13 @@ export async function POST(req: Request) {
     null;
 
   try {
+    requireFeature("sms");
     const auth = await requireApiUser(req);
     supabase = auth.supabase;
     const { user } = auth;
 
     // Paywall: sending campaigns requires an active subscription or trial.
-    await requireActiveSubscription(supabase, user.id);
+    await requireActiveSubscription(supabase, user.id, user.email);
 
     // The caller's own Twilio account — billed to them, never to us.
     const creds = await resolveTwilioSmsCreds(supabase, user.id);

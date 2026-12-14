@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser } from "@/lib/api-auth";
 import { pumpCampaign } from "@/lib/campaign-pump";
 
@@ -112,6 +113,7 @@ export async function PATCH(
     const body = await req.json().catch(() => ({}));
 
     if (body.action === "resume") {
+      requireFeature("dialer");
       // Re-open a cancelled/failed/stalled campaign. The pump (below)
       // reconciles any stale "dialing" contacts on its next tick, so this
       // only needs to flip the campaign back to running.
@@ -123,6 +125,7 @@ export async function PATCH(
     }
 
     if (body.action === "retry_failed") {
+      requireFeature("dialer");
       // Reset failed contacts to queued so the pump redials them.
       // Also flip the campaign back to running if it had completed.
       const { count } = await supabase
@@ -181,6 +184,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    requireFeature("dialer");
     const { id } = await params;
     const { user, supabase, campaign } = await ownCampaign(req, id);
     const result = await pumpCampaign(supabase, campaign, user.id);

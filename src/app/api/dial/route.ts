@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { createClient } from "@supabase/supabase-js";
 import { requireActiveSubscription } from "@/lib/api-auth";
 import { resolveElevenLabsCreds, createElevenLabsCall, toE164 } from "@/lib/elevenlabs";
@@ -16,6 +17,7 @@ export const runtime = "nodejs";
 // Required: the user must have connected ElevenLabs in Settings.
 export async function POST(req: Request) {
   try {
+    requireFeature("dialer");
     const { leadId, phone } = await req.json();
     if (!leadId || !phone) {
       return NextResponse.json(
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
 
     // Paywall: placing calls requires an active subscription or trial.
     try {
-      await requireActiveSubscription(supabase, user.id);
+      await requireActiveSubscription(supabase, user.id, user.email);
     } catch (e: any) {
       return NextResponse.json(
         { error: e.message },

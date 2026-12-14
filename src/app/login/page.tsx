@@ -16,9 +16,12 @@ function LoginForm() {
   const [resetSent, setResetSent] = useState(false);
   const router = useRouter();
 
-  const startCheckout = async (): Promise<boolean> => {
+  const startCheckout = async (accessToken?: string): Promise<boolean> => {
     try {
-      const res = await fetch("/api/checkout", { method: "POST" });
+      const res = await fetch("/api/checkout", {
+        method: "POST",
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
       const data = await res.json();
       if (data.url) {
         window.location.href = data.url;
@@ -60,7 +63,7 @@ function LoginForm() {
           setCheckEmail(true);
           return;
         }
-        const wentToStripe = await startCheckout();
+        const wentToStripe = await startCheckout(data.session.access_token);
         if (!wentToStripe) router.push("/dashboard");
       } else {
         const { error } = await getSupabase().auth.signInWithPassword({

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser } from "@/lib/api-auth";
 
 export const runtime = "nodejs";
@@ -26,6 +27,7 @@ interface NominatimAddress {
 // and we can set the required User-Agent header.
 export async function POST(req: Request) {
   try {
+    requireFeature("drive");
     await requireApiUser(req);
 
     const body = await req.json().catch(() => ({}));

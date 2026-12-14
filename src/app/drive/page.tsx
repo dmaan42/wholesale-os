@@ -246,13 +246,14 @@ export default function DrivePage() {
       // 1) Upload the photo to the user's own drive-photos folder.
       let photoUrls: string[] = [];
       if (photoBlob) {
-        const path = `${user.id}/${Date.now()}.jpg`;
+        const path = `${user.id}/${crypto.randomUUID()}.jpg`;
         const { error: upErr } = await getSupabase()
           .storage.from("drive-photos")
           .upload(path, photoBlob, { contentType: "image/jpeg" });
         if (upErr) throw new Error("Photo upload failed: " + upErr.message);
-        const { data } = getSupabase().storage.from("drive-photos").getPublicUrl(path);
-        photoUrls = [data.publicUrl];
+        // Private photo: save only its path; the server hands back a
+        // short-lived viewing link when this user loads their captures.
+        photoUrls = [path];
       }
 
       // 2) Save the lead.

@@ -20,6 +20,7 @@
  * number already on file for him. It is a callback number, not a secret.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export interface TwilioCreds {
@@ -31,7 +32,7 @@ export interface TwilioCreds {
 
 /** Number the agent leaves in voicemails. Never an invented number. */
 export const CALLBACK_NUMBER =
-  process.env.OWN_DIALER_CALLBACK_NUMBER || "+18054757616";
+  process.env.OWN_DIALER_CALLBACK_NUMBER || "+18053020343";
 
 /**
  * Normalize a phone number to E.164 (US-centric, matching the existing
@@ -54,7 +55,7 @@ export async function resolveOwnDialerCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<TwilioCreds> {
-  const { data } = await supabase
+  const { data } = await getServiceSupabase()
     .from("profiles")
     .select("twilio_account_sid, twilio_auth_token, twilio_caller_number")
     .eq("id", userId)
