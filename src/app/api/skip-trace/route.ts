@@ -134,14 +134,18 @@ export async function POST(req: Request) {
     // A metering failure is logged, not turned into a failed skip trace:
     // the provider lookup already happened and retrying could bill twice.
     const costCents = result.matchedCount * SKIP_TRACE_COST_CENTS_PER_MATCH;
-    const { error: usageErr } = await getServiceSupabase()
-      .from("skip_trace_usage")
-      .insert({
-        user_id: user.id,
-        lead_id: lead.id,
-        cost_cents: costCents,
-      });
-    if (usageErr) console.error("Skip-trace usage was not recorded", usageErr);
+    try {
+      const { error: usageErr } = await getServiceSupabase()
+        .from("skip_trace_usage")
+        .insert({
+          user_id: user.id,
+          lead_id: lead.id,
+          cost_cents: costCents,
+        });
+      if (usageErr) console.error("Skip-trace usage was not recorded", usageErr);
+    } catch (usageErr) {
+      console.error("Skip-trace usage was not recorded", usageErr);
+    }
 
     return NextResponse.json({
       ok: true,
