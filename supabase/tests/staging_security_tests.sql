@@ -3,12 +3,13 @@
 -- WHAT THIS PROVES (when it returns PASS in the staging project):
 --   RLS/column-grant/trigger behaviour inside Postgres for simulated
 --   anon and authenticated roles, tenant-scoped unsubscribe, SMS delivery
---   idempotency at the SQL function level, and private drive-photo storage
---   policies/object metadata.
+--   idempotency at the SQL function level, and drive-photo storage
+--   metadata only (private bucket plus the exact own-folder policies).
 --
 -- WHAT THIS CANNOT PROVE:
 --   Real Supabase Auth signup/login or JWT issuance, PostgREST/API-route
---   behaviour, signed-URL minting or expiry, Stripe, Twilio signatures,
+--   behaviour, actual Storage object upload/read/delete isolation,
+--   signed-URL minting or expiry, Stripe, Twilio signatures,
 --   Resend/Lob/BatchData, Vercel env wiring, or production. Those need the
 --   separate app-level staging tests in the staging test plan.
 --
@@ -23,14 +24,26 @@
 --        select set_config('wholesaleos.staging_guard',
 --                          'vmenmsgoesfshudbdsxx', false);
 --      Without that line this file aborts before touching any data.
---   3. Expected final row: PASS, 11 sections passed of 11.
+--   3. If the SQL Editor warns that the temp results table has no RLS,
+--      choose "Run without RLS". It is a session-private pg_temp table,
+--      not a public/API table; do not let the editor rewrite this file.
+--   4. Expected final row: PASS, 10 sections passed of 10.
 --      Any assertion failure raises an error, the transaction rolls back,
 --      and no PASS is returned.
 --
 -- Fake data only: fixed UUIDs, example.invalid addresses, obviously fake
 -- secret strings. Everything runs in one transaction, fake rows/users are
 -- deleted before commit, and a re-run first deletes the same fixed IDs,
--- so it is repeatable. No provider is contacted.
+-- so it is repeatable after a failed, rolled-back run too. No provider is
+-- contacted.
+--
+-- Storage is deliberately metadata-only here. Real Supabase staging
+-- (2026-12-14) refused a direct deletion in storage.objects with 42501:
+-- "Direct deletion from storage tables is not allowed. Use Storage API
+-- instead." This harness does not bypass that protection and never writes
+-- to storage.objects, so it cannot leave orphan fake objects. Object
+-- isolation and signed URLs must be proven through the real Storage
+-- API/app with two signed-in fake accounts.
 --
 -- Assumptions (least-brittle choices, documented on purpose):
 --   * auth.users is seeded with only long-stable columns (id, aud, role,
@@ -39,15 +52,19 @@
 --     GoTrue schema makes another column NOT NULL without a default, the
 --     setup section will fail loudly and roll back; create the two users
 --     through Supabase Auth instead and adjust the UUIDs.
---   * storage.objects is seeded with only bucket_id and name.
 --   * Role simulation uses SET LOCAL ROLE plus request.jwt.claims, the
 --     same claims auth.uid() reads. The SQL Editor session user can reset
 --     back to itself after each simulated role.
 
-drop table if exists wholesaleos_staging_results;
+drop table if exists pg_temp.wholesaleos_staging_results;
 create temp table wholesaleos_staging_results (section text primary key);
 
 begin;
+
+-- Start from a clean simulated identity even if this SQL Editor session
+-- was reused; each role section sets and then clears its own claims.
+select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claim.sub', '', true);
 
 -- ==================== 01 guard and metadata ====================
 do $$
@@ -81,15 +98,38 @@ begin
     raise exception 'drive-photos bucket is missing or public';
   end if;
 
+  -- Exactly the three 015 policies, no more: authenticated only, the
+  -- expected command each, and every expression pinned to this bucket
+  -- and the caller's own first folder. This is policy metadata only;
+  -- actual object access is a Storage API/app test (see header).
   select count(*) into v_count
   from pg_policies
   where schemaname = 'storage' and tablename = 'objects'
-    and policyname like 'drive-photos:%'
-    and roles::text = '{authenticated}'
-    and coalesce(qual, '') || coalesce(with_check, '') like '%foldername%';
+    and policyname like 'drive-photos:%';
   if v_count <> 3 then
     raise exception
-      'expected 3 authenticated own-folder drive-photos policies, found %',
+      'expected exactly 3 drive-photos policies, found %', v_count;
+  end if;
+
+  select count(*) into v_count
+  from pg_policies p
+  join (values
+    ('drive-photos: users read own', 'SELECT'),
+    ('drive-photos: users upload own', 'INSERT'),
+    ('drive-photos: users delete own', 'DELETE')
+  ) as expected(policyname, cmd)
+    on expected.policyname = p.policyname and expected.cmd = p.cmd
+  where p.schemaname = 'storage' and p.tablename = 'objects'
+    and p.roles::text = '{authenticated}'
+    and coalesce(p.qual, '') || coalesce(p.with_check, '')
+          like '%drive-photos%'
+    and coalesce(p.qual, '') || coalesce(p.with_check, '')
+          like '%auth.uid%'
+    and coalesce(p.qual, '') || coalesce(p.with_check, '')
+          like '%foldername%';
+  if v_count <> 3 then
+    raise exception
+      'drive-photos policies are not the exact authenticated own-folder set (%)',
       v_count;
   end if;
 
@@ -104,14 +144,16 @@ declare
   b constant uuid := '10000000-0000-4000-8000-00000000000b';
   v_count int;
 begin
-  -- Repeatable: clear the fixed fake IDs first (cascades do most of it).
-  delete from storage.objects
-   where bucket_id = 'drive-photos'
-     and name in (a::text || '/staging-fake.jpg',
-                  b::text || '/staging-fake.jpg');
+  -- Repeatable, including after a rolled-back failure: clear only the
+  -- fixed fake IDs/addresses first (cascades do most of it). No storage
+  -- table is touched.
   delete from public.public_leads
-   where id = '2c000000-0000-4000-8000-000000000001';
-  delete from auth.users where id in (a, b);
+   where id in ('2c000000-0000-4000-8000-000000000001',
+                '2c000000-0000-4000-8000-000000000002');
+  delete from auth.users
+   where id in (a, b)
+      or email in ('staging-a@example.invalid',
+                   'staging-b@example.invalid');
 
   insert into auth.users
     (id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
@@ -203,9 +245,8 @@ begin
     ('2b000000-0000-4000-8000-00000000000b',
      '2a000000-0000-4000-8000-00000000000b',
      '20000000-0000-4000-8000-00000000000b', 'sent', 'SM-staging-fake-b');
-  insert into storage.objects (bucket_id, name) values
-    ('drive-photos', a::text || '/staging-fake.jpg'),
-    ('drive-photos', b::text || '/staging-fake.jpg');
+  -- The photo_urls above are lead-row path metadata only. No Storage
+  -- object is created by this SQL harness.
 
   insert into wholesaleos_staging_results values ('02_fake_accounts_and_rows');
 end;
@@ -694,103 +735,43 @@ begin
 end;
 $$;
 
--- ==================== 10 storage object isolation ====================
-do $$
-declare
-  a constant uuid := '10000000-0000-4000-8000-00000000000a';
-  b constant uuid := '10000000-0000-4000-8000-00000000000b';
-  v_count int;
-  v_rows int;
-  v_refused boolean;
-begin
-  perform set_config('request.jwt.claims',
-    json_build_object('sub', a::text, 'role', 'authenticated')::text, true);
-  perform set_config('request.jwt.claim.sub', a::text, true);
-  execute 'set local role authenticated';
-
-  select count(*) into v_count from storage.objects
-   where bucket_id = 'drive-photos' and name = a::text || '/staging-fake.jpg';
-  if v_count <> 1 then
-    raise exception 'User A cannot see own drive-photo object metadata';
-  end if;
-  select count(*) into v_count from storage.objects
-   where bucket_id = 'drive-photos' and name = b::text || '/staging-fake.jpg';
-  if v_count <> 0 then
-    raise exception 'User A can see User B drive-photo object metadata';
-  end if;
-  delete from storage.objects
-   where bucket_id = 'drive-photos' and name = b::text || '/staging-fake.jpg';
-  get diagnostics v_rows = row_count;
-  if v_rows <> 0 then
-    raise exception 'User A deleted User B drive-photo object';
-  end if;
-  v_refused := false;
-  begin
-    insert into storage.objects (bucket_id, name)
-    values ('drive-photos', b::text || '/staging-hijack.jpg');
-  exception when insufficient_privilege then
-    v_refused := true;
-  end;
-  if not v_refused then
-    raise exception 'User A wrote into User B drive-photo folder';
-  end if;
-
-  execute 'reset role';
-  perform set_config('request.jwt.claims',
-    json_build_object('role', 'anon')::text, true);
-  perform set_config('request.jwt.claim.sub', '', true);
-  execute 'set local role anon';
-  begin
-    select count(*) into v_count from storage.objects
-     where bucket_id = 'drive-photos'
-       and name in (a::text || '/staging-fake.jpg',
-                    b::text || '/staging-fake.jpg');
-  exception when insufficient_privilege then
-    v_count := 0;
-  end;
-  if v_count <> 0 then
-    raise exception 'anon can see drive-photo object metadata';
-  end if;
-
-  execute 'reset role';
-  perform set_config('request.jwt.claims', '', true);
-  perform set_config('request.jwt.claim.sub', '', true);
-  insert into wholesaleos_staging_results
-    values ('10_storage_object_isolation');
-end;
-$$;
-
--- ==================== 11 cleanup ====================
+-- ==================== 10 cleanup ====================
 do $$
 declare
   a constant uuid := '10000000-0000-4000-8000-00000000000a';
   b constant uuid := '10000000-0000-4000-8000-00000000000b';
   v_count int;
 begin
-  delete from storage.objects
-   where bucket_id = 'drive-photos'
-     and name in (a::text || '/staging-fake.jpg',
-                  b::text || '/staging-fake.jpg');
   delete from public.public_leads
-   where id = '2c000000-0000-4000-8000-000000000001';
-  delete from auth.users where id in (a, b);
+   where id in ('2c000000-0000-4000-8000-000000000001',
+                '2c000000-0000-4000-8000-000000000002');
+  delete from auth.users
+   where id in (a, b)
+      or email in ('staging-a@example.invalid',
+                   'staging-b@example.invalid');
 
+  -- Database rows only. This harness created no Storage object, so
+  -- there is no storage cleanup to claim here.
   select
     (select count(*) from auth.users where id in (a, b))
     + (select count(*) from public.profiles where id in (a, b))
     + (select count(*) from public.leads where user_id in (a, b))
+    + (select count(*) from public.buyers where user_id in (a, b))
+    + (select count(*) from public.call_logs where user_id in (a, b))
+    + (select count(*) from public.campaigns where user_id in (a, b))
+    + (select count(*) from public.skip_trace_usage where user_id in (a, b))
+    + (select count(*) from public.email_campaigns where user_id in (a, b))
+    + (select count(*) from public.mail_campaigns where user_id in (a, b))
+    + (select count(*) from public.sms_campaigns where user_id in (a, b))
     + (select count(*) from public.public_leads
-        where id = '2c000000-0000-4000-8000-000000000001')
-    + (select count(*) from storage.objects
-        where bucket_id = 'drive-photos'
-          and name in (a::text || '/staging-fake.jpg',
-                       b::text || '/staging-fake.jpg'))
+        where id in ('2c000000-0000-4000-8000-000000000001',
+                     '2c000000-0000-4000-8000-000000000002'))
   into v_count;
   if v_count <> 0 then
     raise exception 'fake staging rows remain after cleanup (%)', v_count;
   end if;
 
-  insert into wholesaleos_staging_results values ('11_cleanup');
+  insert into wholesaleos_staging_results values ('10_cleanup');
 end;
 $$;
 
@@ -799,11 +780,11 @@ commit;
 -- Markers were inserted inside the transaction, so a rolled-back run can
 -- never report PASS here.
 select
-  case when count(*) = 11
+  case when count(*) = 10
     then 'PASS: wholesaleOS staging database security tests'
     else 'FAIL: wholesaleOS staging database security tests'
   end as result,
   count(*) as sections_passed,
-  11 as sections_expected,
+  10 as sections_expected,
   string_agg(section, ', ' order by section) as sections
 from wholesaleos_staging_results;

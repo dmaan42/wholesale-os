@@ -19,14 +19,24 @@ and can be re-run.
                      'vmenmsgoesfshudbdsxx', false);
    ```
 
-3. Expected final row:
+3. If the SQL Editor warns that the temp results table has no RLS, choose
+   **Run without RLS**. It is a session-private `pg_temp` table, not a
+   public/API table; do not let the editor rewrite the file.
+4. Expected final row:
 
    - `result`: `PASS: wholesaleOS staging database security tests`
-   - `sections_passed`: `11`
-   - `sections_expected`: `11`
+   - `sections_passed`: `10`
+   - `sections_expected`: `10`
 
 Any assertion failure raises an error and rolls the transaction back, so a
-failed run cannot report PASS and leaves no fake rows behind.
+failed run cannot report PASS. A re-run first clears only its fixed fake
+IDs/addresses, so it is safe after a rolled-back failure.
+
+Storage is metadata-only in this SQL harness. Real staging on 2026-12-14
+refused a direct deletion in `storage.objects` with 42501 ("Direct deletion
+from storage tables is not allowed. Use Storage API instead."). The harness
+does not bypass that protection and never writes to `storage.objects`, so it
+cannot leave orphan fake objects.
 
 ## What it covers
 
@@ -48,15 +58,19 @@ failed run cannot report PASS and leaves no fake rows behind.
   email; unknown UUID is a no-op.
 - SMS delivery function is client-refused, tenant-scoped, idempotent on
   duplicate delivered callbacks, and delivered never regresses.
-- Storage object metadata isolation for authenticated and anon roles.
-- Cleanup verified.
+- Drive-photo metadata: private bucket and exactly the three authenticated
+  own-folder policies (read/upload/delete). No Storage object is created.
+- Database-row cleanup verified; no storage cleanup is claimed.
 
 ## What it does not prove
 
 SQL role simulation is not real Supabase Auth signup/login or JWT issuance,
-PostgREST/API-route behaviour, signed-URL minting or expiry, Stripe test
+PostgREST/API-route behaviour, actual Storage object upload/read/delete
+isolation, signed-URL minting or expiry, Stripe test
 mode, Twilio signature verification, Resend/Lob/BatchData, Vercel env
 wiring, feature flags, consent/DNC dispatch gates in app code, or anything
 about production. Those remain separate app-level staging tests before
-merge. Provider keys also remain plaintext at rest; this harness only
-proves clients cannot read or change them directly.
+merge. Storage object isolation and signed URLs specifically need the real
+Storage API/app with two signed-in fake accounts, including API cleanup of
+any fake object. Provider keys also remain plaintext at rest; this harness
+only proves clients cannot read or change them directly.
