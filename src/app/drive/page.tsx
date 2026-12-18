@@ -150,10 +150,24 @@ export default function DrivePage() {
     if (user) refresh();
   }, [user, authLoading, router, refresh]);
 
+  // Manual entry: open the capture form directly with no photo. The photo
+  // is optional — saveCapture() already accepts a photo-less capture — and
+  // the form offers a "Take / upload photo" button for those who want one.
   const startCapture = () => {
     setError("");
     setSavedFlash("");
-    fileRef.current?.click();
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoPreview(null);
+    setPhotoBlob(null);
+    setTags([]);
+    setNotes("");
+    setGps(null);
+    setGpsNote("✏️ Manual entry — add a photo if you have one, or just type the address.");
+    setStreet("");
+    setCity("");
+    setStateCode("");
+    setZip("");
+    setStage("ready");
   };
 
   const onPhotoPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -533,6 +547,15 @@ export default function DrivePage() {
                 </div>
               ) : (
                 <>
+                  {!photoPreview && (
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      className="w-full rounded-xl border border-slate-600 px-4 py-3 font-semibold text-slate-200 hover:bg-slate-800"
+                    >
+                      📸 Take / upload photo
+                    </button>
+                  )}
                   {gpsNote && (
                     <p className="rounded-lg bg-slate-900 p-3 text-xs text-slate-300">
                       {gpsNote}
