@@ -122,6 +122,7 @@ export default function DrivePage() {
   const [error, setError] = useState("");
   const [savedFlash, setSavedFlash] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -316,8 +317,16 @@ export default function DrivePage() {
     }
   };
 
+  // Two-click delete, mirroring the lead/buyer delete pattern: the first
+  // click arms the confirmation, the second click actually deletes. (The old
+  // window.confirm() popup never surfaced in some browsers, so the button
+  // appeared to do nothing.)
   const deleteCapture = async (capture: Capture) => {
-    if (!window.confirm(`Delete the capture for ${capture.address}? Its photo will be deleted too.`)) return;
+    if (confirmDeleteId !== capture.id) {
+      setConfirmDeleteId(capture.id);
+      return;
+    }
+    setConfirmDeleteId(null);
     setError("");
     setDeletingId(capture.id);
     try {
@@ -502,9 +511,17 @@ export default function DrivePage() {
                           <button
                             onClick={() => deleteCapture(c)}
                             disabled={deletingId === c.id}
-                            className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-slate-700 disabled:opacity-50"
+                            className={`rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
+                              confirmDeleteId === c.id
+                                ? "bg-red-500/20 text-red-300"
+                                : "bg-slate-800 text-red-300 hover:bg-slate-700"
+                            }`}
                           >
-                            {deletingId === c.id ? "Deleting…" : "Delete"}
+                            {deletingId === c.id
+                              ? "Deleting…"
+                              : confirmDeleteId === c.id
+                                ? "⚠️ Click again to confirm delete"
+                                : "🗑️ Delete"}
                           </button>
                           <Link
                             href="/leads"
