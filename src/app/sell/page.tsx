@@ -15,6 +15,7 @@ export default function SellPage() {
     zip: "",
     motivation: "",
     notes: "",
+    website: "",
   });
 
   const update = (key: string, value: string) =>
@@ -46,8 +47,8 @@ export default function SellPage() {
           <p className="text-emerald-100 mb-4">
             We’ll call you shortly about a cash offer.
           </p>
-          <a href="tel:8054757616" className="text-xl font-semibold underline">
-            Call us: 805-475-7616
+          <a href="tel:8053020343" className="text-xl font-semibold underline">
+            Call us: 805-302-0343
           </a>
         </div>
       </div>
@@ -60,8 +61,8 @@ export default function SellPage() {
         <p className="text-emerald-400 font-semibold mb-1">Real Estate Solutionz</p>
         <p className="text-slate-400 mb-4">
           Call or text:{" "}
-          <a href="tel:8054757616" className="text-white underline">
-            805-475-7616
+          <a href="tel:8053020343" className="text-white underline">
+            805-302-0343
           </a>
         </p>
         <h1 className="text-4xl font-bold mb-3">Get a cash offer for your house</h1>
@@ -86,6 +87,7 @@ export default function SellPage() {
             <option>Other</option>
           </select>
           <textarea placeholder="Anything else we should know?" value={form.notes} onChange={(e) => update("notes", e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 min-h-24" />
+          <input name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" className="hidden" value={form.website} onChange={(e) => update("website", e.target.value)} />
           <button disabled={loading} className="w-full rounded-lg bg-emerald-600 py-3 font-semibold">
             {loading ? "Sending..." : "Get my cash offer"}
           </button>

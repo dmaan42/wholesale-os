@@ -22,6 +22,7 @@ interface LeadRow {
   phone: string | null;
   email: string | null;
   motivation: string | null;
+  distress_reason?: string | null;
   status: string | null;
   source: string | null;
   arv: number | null;
@@ -30,6 +31,11 @@ interface LeadRow {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  photo_urls: string[] | null;
+  tags: string[] | null;
+  latitude: number | string | null;
+  longitude: number | string | null;
+  captured_at: string | null;
 }
 
 interface BuyerRow {
@@ -60,6 +66,7 @@ function toLead(r: LeadRow): Lead {
     phone: r.phone ?? "",
     email: r.email ?? "",
     motivation: r.motivation ?? "",
+    distressReason: r.distress_reason ?? "",
     status: (r.status as LeadStatus) ?? "new",
     source: r.source ?? "",
     arv: Number(r.arv) || 0,
@@ -68,6 +75,11 @@ function toLead(r: LeadRow): Lead {
     notes: r.notes ?? "",
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    photoUrls: r.photo_urls ?? [],
+    tags: r.tags ?? [],
+    latitude: r.latitude == null ? null : Number(r.latitude),
+    longitude: r.longitude == null ? null : Number(r.longitude),
+    capturedAt: r.captured_at,
   };
 }
 
@@ -485,64 +497,87 @@ export interface Profile {
   id: string;
   email: string;
   fullName: string;
-  stripeCustomerId: string | null;
   subscriptionStatus: string;
-  blandApiKey: string | null;
+  // Secrets never come back to the browser — only "saved or not".
+  blandConfigured: boolean;
   blandFromNumber: string | null;
-  elevenLabsApiKey: string | null;
+  elevenLabsConfigured: boolean;
   elevenLabsAgentId: string | null;
   elevenLabsPhoneNumberId: string | null;
-  batchdataApiKey: string | null;
-  twilioAccountSid: string | null;
-  twilioAuthToken: string | null;
+  batchdataConfigured: boolean;
   twilioCallerNumber: string | null;
+  resendConfigured: boolean;
+  resendFromEmail: string | null;
+  resendFromName: string | null;
+  businessAddress: string | null;
+  lobConfigured: boolean;
+  twilioAccountSid: string | null;
+  twilioConfigured: boolean;
+  twilioPhoneNumber: string | null;
   createdAt: string;
 }
 
-interface ProfileRow {
-  id: string;
-  email: string | null;
-  full_name: string | null;
-  stripe_customer_id: string | null;
-  subscription_status: string | null;
-  bland_api_key: string | null;
-  bland_from_number: string | null;
-  elevenlabs_api_key: string | null;
-  elevenlabs_agent_id: string | null;
-  elevenlabs_phone_number_id: string | null;
-  batchdata_api_key: string | null;
-  created_at: string;
+type Configured = Record<string, boolean>;
+
+async function providerSettings(
+  init?: RequestInit
+): Promise<any> {
+  const { data: { session } } = await sb().auth.getSession();
+  if (!session) throw new Error("Not signed in");
+  const res = await fetch("/api/provider-settings", {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.access_token}`,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Could not save settings. Please try again.");
+  return data;
 }
 
-function toProfile(r: ProfileRow): Profile {
-  return {
-    id: r.id,
-    email: r.email ?? "",
-    fullName: r.full_name ?? "",
-    stripeCustomerId: r.stripe_customer_id,
-    subscriptionStatus: r.subscription_status ?? "",
-    blandApiKey: r.bland_api_key,
-    blandFromNumber: r.bland_from_number,
-    elevenLabsApiKey: (r as any).elevenlabs_api_key ?? null,
-    elevenLabsAgentId: (r as any).elevenlabs_agent_id ?? null,
-    elevenLabsPhoneNumberId: (r as any).elevenlabs_phone_number_id ?? null,
-    batchdataApiKey: r.batchdata_api_key,
-    twilioAccountSid: (r as any).twilio_account_sid ?? null,
-    twilioAuthToken: (r as any).twilio_auth_token ?? null,
-    twilioCallerNumber: (r as any).twilio_caller_number ?? null,
-    createdAt: r.created_at,
-  };
+async function saveProviderSettings(updates: Record<string, string | null>) {
+  await providerSettings({ method: "POST", body: JSON.stringify({ updates }) });
 }
 
 export async function getProfile(): Promise<Profile | null> {
-  const userId = await requireUserId();
+  const { data: { user } } = await sb().auth.getUser();
+  if (!user) return null;
   const { data, error } = await sb()
     .from("profiles")
-    .select("*")
-    .eq("id", userId)
+    .select(
+      "id, email, full_name, subscription_status, created_at, bland_from_number, elevenlabs_agent_id, elevenlabs_phone_number_id, twilio_account_sid, twilio_caller_number, twilio_phone_number, resend_from_email, resend_from_name, business_address"
+    )
+    .eq("id", user.id)
     .single();
-  if (error) return null;
-  return toProfile(data as ProfileRow);
+  if (error || !data) return null;
+  const configured: Configured = await providerSettings()
+    .then((d) => d.configured ?? {})
+    .catch(() => ({}));
+  const r = data as any;
+  return {
+    id: r.id,
+    // Verified auth email, never a user-editable profile field.
+    email: user.email ?? "",
+    fullName: r.full_name ?? "",
+    subscriptionStatus: r.subscription_status ?? "",
+    blandConfigured: !!configured.bland,
+    blandFromNumber: r.bland_from_number ?? null,
+    elevenLabsConfigured: !!configured.elevenlabs,
+    elevenLabsAgentId: r.elevenlabs_agent_id ?? null,
+    elevenLabsPhoneNumberId: r.elevenlabs_phone_number_id ?? null,
+    batchdataConfigured: !!configured.batchdata,
+    twilioCallerNumber: r.twilio_caller_number ?? null,
+    resendConfigured: !!configured.resend,
+    resendFromEmail: r.resend_from_email ?? null,
+    resendFromName: r.resend_from_name ?? null,
+    businessAddress: r.business_address ?? null,
+    lobConfigured: !!configured.lob,
+    twilioAccountSid: r.twilio_account_sid ?? null,
+    twilioConfigured: !!configured.twilio,
+    twilioPhoneNumber: r.twilio_phone_number ?? null,
+    createdAt: r.created_at,
+  };
 }
 
 /** Save (or clear, with nulls) the user's own Bland credentials. */
@@ -555,8 +590,7 @@ export async function updateBlandKeys(keys: {
   if (keys.apiKey !== undefined) row.bland_api_key = keys.apiKey || null;
   if (keys.fromNumber !== undefined)
     row.bland_from_number = keys.fromNumber || null;
-  const { error } = await sb().from("profiles").update(row).eq("id", userId);
-  if (error) dbError("Failed to save Bland keys", error);
+  await saveProviderSettings(row);
 }
 
 const TRIAL_DAYS = 14;
@@ -583,7 +617,7 @@ export function hasActiveAccess(profile: Profile | null): boolean {
 }
 
 export function blandConnected(profile: Profile | null): boolean {
-  return !!(profile?.blandApiKey && profile?.blandFromNumber);
+  return !!(profile?.blandConfigured && profile?.blandFromNumber);
 }
 
 /** Save (or clear, with nulls) the user's own ElevenLabs credentials. */
@@ -600,13 +634,12 @@ export async function updateElevenLabsKeys(keys: {
     row.elevenlabs_agent_id = keys.agentId || null;
   if (keys.phoneNumberId !== undefined)
     row.elevenlabs_phone_number_id = keys.phoneNumberId || null;
-  const { error } = await sb().from("profiles").update(row).eq("id", userId);
-  if (error) dbError("Failed to save ElevenLabs keys", error);
+  await saveProviderSettings(row);
 }
 
 export function elevenLabsConnected(profile: Profile | null): boolean {
   return !!(
-    profile?.elevenLabsApiKey &&
+    profile?.elevenLabsConfigured &&
     profile?.elevenLabsAgentId &&
     profile?.elevenLabsPhoneNumberId
   );
@@ -627,14 +660,13 @@ export async function updateTwilioKeys(keys: {
     row.twilio_auth_token = keys.authToken || null;
   if (keys.callerNumber !== undefined)
     row.twilio_caller_number = keys.callerNumber || null;
-  const { error } = await sb().from("profiles").update(row).eq("id", userId);
-  if (error) dbError("Failed to save Twilio keys", error);
+  await saveProviderSettings(row);
 }
 
 export function twilioConnected(profile: Profile | null): boolean {
   return !!(
     profile?.twilioAccountSid &&
-    profile?.twilioAuthToken &&
+    profile?.twilioConfigured &&
     profile?.twilioCallerNumber
   );
 }
@@ -644,15 +676,67 @@ export async function updateBatchDataKey(
   apiKey: string | null
 ): Promise<void> {
   const userId = await requireUserId();
-  const { error } = await sb()
-    .from("profiles")
-    .update({ batchdata_api_key: apiKey || null })
-    .eq("id", userId);
-  if (error) dbError("Failed to save BatchData key", error);
+  await saveProviderSettings({ batchdata_api_key: apiKey || null });
 }
 
 export function batchdataConnected(profile: Profile | null): boolean {
-  return !!profile?.batchdataApiKey;
+  return !!profile?.batchdataConfigured;
+}
+
+/** Save the user's own Resend email settings (key, from address, business address). */
+export async function updateResendSettings(settings: {
+  apiKey?: string | null;
+  fromEmail?: string | null;
+  fromName?: string | null;
+  businessAddress?: string | null;
+}): Promise<void> {
+  const userId = await requireUserId();
+  const row: Record<string, string | null> = {};
+  if (settings.apiKey !== undefined) row.resend_api_key = settings.apiKey || null;
+  if (settings.fromEmail !== undefined)
+    row.resend_from_email = settings.fromEmail || null;
+  if (settings.fromName !== undefined)
+    row.resend_from_name = settings.fromName || null;
+  if (settings.businessAddress !== undefined)
+    row.business_address = settings.businessAddress || null;
+  await saveProviderSettings(row);
+}
+
+export function resendConnected(profile: Profile | null): boolean {
+  return !!profile?.resendConfigured;
+}
+
+/** Save (or clear, with null) the user's own Lob API key. */
+export async function updateLobKey(
+  apiKey: string | null
+): Promise<void> {
+  const userId = await requireUserId();
+  await saveProviderSettings({ lob_api_key: apiKey });
+}
+
+export function lobConnected(profile: Profile | null): boolean {
+  return !!profile?.lobConfigured;
+}
+
+/** Save (or clear, with nulls) the user's own Twilio SMS credentials. */
+export async function updateTwilioSmsSettings(settings: {
+  accountSid?: string | null;
+  authToken?: string | null;
+  phoneNumber?: string | null;
+}): Promise<void> {
+  const userId = await requireUserId();
+  const row: Record<string, string | null> = {};
+  if (settings.accountSid !== undefined)
+    row.twilio_account_sid = settings.accountSid || null;
+  if (settings.authToken !== undefined)
+    row.twilio_auth_token = settings.authToken || null;
+  if (settings.phoneNumber !== undefined)
+    row.twilio_phone_number = settings.phoneNumber || null;
+  await saveProviderSettings(row);
+}
+
+export function twilioSmsConnected(profile: Profile | null): boolean {
+  return !!profile?.twilioAccountSid && !!profile?.twilioConfigured;
 }
 
 export interface SkipTraceUsage {

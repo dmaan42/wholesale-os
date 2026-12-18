@@ -10,6 +10,7 @@
  * Auth: `xi-api-key: <api_key>` header (server-side only).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getServiceSupabase } from "./server-supabase";
 
 const ELEVENLABS_BASE = "https://api.elevenlabs.io/v1";
 
@@ -29,7 +30,7 @@ export async function resolveElevenLabsCreds(
   supabase: SupabaseClient,
   userId: string
 ): Promise<ElevenLabsCreds> {
-  const { data, error } = await supabase
+  const { data, error } = await getServiceSupabase()
     .from("profiles")
     .select("elevenlabs_api_key, elevenlabs_agent_id, elevenlabs_phone_number_id")
     .eq("id", userId)

@@ -73,6 +73,19 @@ export async function GET(req: Request) {
           { status: 502 }
         );
       }
+      // Never send Twilio credentials to an arbitrary stored URL.
+      let parsedRecording: URL;
+      try {
+        parsedRecording = new URL(recordingUrl);
+      } catch {
+        return NextResponse.json({ error: "Recording unavailable" }, { status: 502 });
+      }
+      if (
+        parsedRecording.protocol !== "https:" ||
+        parsedRecording.hostname !== "api.twilio.com"
+      ) {
+        return NextResponse.json({ error: "Recording unavailable" }, { status: 502 });
+      }
       const twilio = await resolveOwnDialerCreds(admin, user.id);
       const auth = `Basic ${Buffer.from(`${twilio.accountSid}:${twilio.authToken}`).toString("base64")}`;
       let audioRes = await fetch(recordingUrl, {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { featureEnabled } from "@/lib/feature-flags";
 import { createClient } from "@supabase/supabase-js";
 import { pumpCampaign } from "@/lib/campaign-pump";
 
@@ -18,6 +19,7 @@ export const maxDuration = 60;
  * the others.
  */
 export async function GET(req: Request) {
+  if (!featureEnabled("dialer")) return NextResponse.json({ ok: true, pumped: 0, disabled: true });
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     return NextResponse.json(

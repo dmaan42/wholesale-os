@@ -11,6 +11,7 @@ import {
   isElevenLabsTerminal,
 } from "@/lib/elevenlabs-sync";
 import { pumpOwnDialerCampaign } from "@/lib/own-dialer-pump";
+import { automatedCallGate } from "@/lib/contact-safety";
 
 /**
  * Server-side campaign pump — shared by the per-campaign endpoint and the
@@ -142,7 +143,7 @@ export async function pumpCampaign(
 
   // Note: ElevenLabs post-call webhooks are configured on the agent in the
   // ElevenLabs dashboard (not per call). The webhook endpoint is:
-  //   <app-origin>/api/elevenlabs-webhook[?secret=<VOICE_WEBHOOK_SECRET>]
+  //   <app-origin>/api/elevenlabs-webhook?secret=<VOICE_WEBHOOK_SECRET> (required)
   // Configure it once on the agent; no per-call webhook needed here.
 
   let reconciled = 0;
@@ -346,6 +347,11 @@ export async function pumpCampaign(
       for (const q of (queued ?? []) as any[]) {
         if (!hasBudget()) break;
 
+        const safety = await automatedCallGate(supabase, userId, q.lead_id);
+        if (!safety.allowed) {
+          if (safety.permanent) await supabase.from("campaign_contacts").update({ status: "failed" }).eq("id", q.id);
+          continue; // quiet hours/unknown data stay queued; never dispatch
+        }
         // Atomic claim: only one pumper can take this row.
         const { data: claimed } = await supabase
           .from("campaign_contacts")

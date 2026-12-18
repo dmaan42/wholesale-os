@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Sidebar from "@/components/Sidebar";
 import SubscriptionGate from "@/components/SubscriptionGate";
 import { Buyer } from "@/lib/types";
-import { getBuyers, addBuyer } from "@/lib/db";
+import { getBuyers, addBuyer, deleteBuyer } from "@/lib/db";
 import { useAuth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 
@@ -12,6 +12,8 @@ export default function BuyersPage() {
   const [buyers, setBuyers] = useState<Buyer[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
     phone: "",
@@ -39,6 +41,23 @@ export default function BuyersPage() {
     }
     if (user) refresh();
   }, [user, authLoading, router]);
+
+  // Two-click delete, mirroring the lead delete in LeadModal: the first
+  // click arms the confirmation, the second click actually deletes.
+  const handleDelete = async (buyer: Buyer) => {
+    if (confirmDeleteId !== buyer.id) {
+      setConfirmDeleteId(buyer.id);
+      return;
+    }
+    setConfirmDeleteId(null);
+    setDeletingId(buyer.id);
+    try {
+      await deleteBuyer(buyer.id);
+      await refresh();
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,6 +128,24 @@ export default function BuyersPage() {
                 <p><span className="text-slate-400">Buy Box:</span> {b.buyBox}</p>
                 <p className="mt-1"><span className="text-slate-400">Areas:</span> {b.preferredAreas}</p>
                 {b.notes && <p className="mt-1 italic">{b.notes}</p>}
+              </div>
+              <div className="mt-3 border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => handleDelete(b)}
+                  disabled={deletingId === b.id}
+                  className={`rounded-lg px-3 py-2 text-xs disabled:opacity-50 ${
+                    confirmDeleteId === b.id
+                      ? "bg-red-500/20 font-semibold text-red-300"
+                      : "text-red-400 hover:bg-slate-800"
+                  }`}
+                >
+                  {deletingId === b.id
+                    ? "Deleting…"
+                    : confirmDeleteId === b.id
+                      ? "⚠️ Click again to confirm delete"
+                      : "🗑️ Delete"}
+                </button>
               </div>
             </div>
           ))}

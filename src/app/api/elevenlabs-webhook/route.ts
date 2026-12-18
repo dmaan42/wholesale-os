@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { voiceWebhookRejection } from "@/lib/webhook-auth";
 import { digitsOnly } from "@/lib/elevenlabs";
 import { applyElevenLabsCallUpdate } from "@/lib/elevenlabs-sync";
 
@@ -18,13 +19,10 @@ export const runtime = "nodejs";
 // signals only — it never auto-kills a lead.
 //
 // Required env: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
-//               VOICE_WEBHOOK_SECRET (optional but recommended)
+//               VOICE_WEBHOOK_SECRET (required; missing = no writes)
 export async function POST(req: Request) {
-  const url = new URL(req.url);
-  const secret = process.env.VOICE_WEBHOOK_SECRET;
-  if (secret && url.searchParams.get("secret") !== secret) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const rejection = voiceWebhookRejection(req);
+  if (rejection) return rejection;
 
   let body: any;
   try {

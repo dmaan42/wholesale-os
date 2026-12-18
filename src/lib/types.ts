@@ -22,6 +22,7 @@ export interface Lead {
   phone: string;
   email: string;
   motivation: string;
+  distressReason?: string;
   status: LeadStatus;
   source: string;
   arv: number;
@@ -30,6 +31,12 @@ export interface Lead {
   notes: string;
   createdAt: string;
   updatedAt: string;
+  // Driving-for-Dollars capture fields (optional; present on drive leads).
+  photoUrls?: string[];
+  tags?: string[];
+  latitude?: number | null;
+  longitude?: number | null;
+  capturedAt?: string | null;
 }
 
 export interface Buyer {

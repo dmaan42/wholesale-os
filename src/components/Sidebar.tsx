@@ -1,15 +1,21 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { getSupabase } from "@/lib/supabase";
 
 const navItems = [
   { href: "/dashboard", label: "Pipeline", icon: "📊" },
   { href: "/find-deals", label: "Find Deals", icon: "🎯" },
+  { href: "/drive", label: "Drive", icon: "🚗" },
   { href: "/leads", label: "Leads", icon: "👥" },
   { href: "/campaigns", label: "Campaigns", icon: "📞" },
+  { href: "/email", label: "Email", icon: "📧" },
+  { href: "/sms", label: "SMS", icon: "📱" },
+  { href: "/mail", label: "Direct Mail", icon: "📬" },
   { href: "/call-history", label: "Call History", icon: "🎙️" },
   { href: "/analyzer", label: "Deal Analyzer", icon: "🧮" },
   { href: "/buyers", label: "Cash Buyers", icon: "🏢" },
@@ -17,9 +23,48 @@ const navItems = [
   { href: "/settings", label: "Settings", icon: "⚙️" },
 ];
 
+function planLabel(status: string, createdAt: string): string {
+  const s = status.toLowerCase();
+  if (s === "active") return "Pro Plan";
+  if (s === "trialing") return "Free Trial";
+  if (s === "past_due" || s === "unpaid") return "Past Due";
+  if (s === "canceled" || s === "cancelled") return "Canceled";
+  // New profiles start as "trial"; access lasts 14 days from signup
+  // (see hasActiveAccess in lib/db.ts).
+  const ageMs = Date.now() - new Date(createdAt).getTime();
+  return ageMs < 14 * 24 * 3600 * 1000 ? "Free Trial" : "Trial Ended";
+}
+
 export default function Sidebar() {
   const pathname = usePathname();
   const { user, loading, signOut } = useAuth();
+  // Null until the real profile loads, so we never claim a plan we
+  // have not verified (this badge used to hardcode "Pro Plan").
+  const [plan, setPlan] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPlan(null);
+    if (!user) return;
+    let cancelled = false;
+    try {
+      getSupabase()
+        .from("profiles")
+        .select("subscription_status, created_at")
+        .eq("id", user.id)
+        .single()
+        .then(({ data, error }) => {
+          if (cancelled || error || !data) return;
+          setPlan(
+            planLabel(data.subscription_status ?? "", data.created_at)
+          );
+        });
+    } catch {
+      // Supabase not configured — show no plan badge.
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const displayName =
     (user?.user_metadata?.full_name as string) ||
@@ -71,9 +116,11 @@ export default function Sidebar() {
               <div>
                 <p className="text-sm font-medium">{displayName}</p>
                 <p className="text-xs text-slate-500">{user.email}</p>
-                <span className="mt-1 inline-block rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-400">
-                  Pro Plan
-                </span>
+                {plan && (
+                  <span className="mt-1 inline-block rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-400">
+                    {plan}
+                  </span>
+                )}
               </div>
               <button
                 onClick={handleLogout}

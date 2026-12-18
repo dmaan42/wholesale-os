@@ -39,7 +39,7 @@ export default function CampaignsPage() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [concurrency, setConcurrency] = useState(1);
-  const [provider, setProvider] = useState<"elevenlabs" | "own-dialer">("elevenlabs");
+  const [provider, setProvider] = useState<"elevenlabs" | "own-dialer">("own-dialer");
   const [startMode, setStartMode] = useState<"now" | "later">("now");
   const [startAt, setStartAt] = useState("");
   const [launching, setLaunching] = useState(false);
@@ -131,7 +131,7 @@ export default function CampaignsPage() {
       if (!res.ok) throw new Error(data.error || "Launch failed");
       setModalOpen(false);
       setName("");
-      setProvider("elevenlabs");
+      setProvider("own-dialer");
       setSelected(new Set());
       setQuery("");
       router.push(`/campaigns/${data.campaignId}`);
@@ -225,12 +225,10 @@ export default function CampaignsPage() {
                   }
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5"
                 >
-                  <option value="elevenlabs">ElevenLabs (Alex)</option>
                   <option value="own-dialer">Own Dialer (Twilio + own agent, no ElevenLabs)</option>
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Own Dialer needs your Twilio credentials in Settings first;
-                  ElevenLabs needs your ElevenLabs connection.
+                  Own Dialer needs your Twilio credentials in Settings first. Legacy dialers are hidden for new campaigns; historical data is kept.
                 </p>
               </div>
 

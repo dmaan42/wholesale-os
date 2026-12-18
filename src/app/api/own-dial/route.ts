@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFeature } from "@/lib/feature-flags";
 import { createClient } from "@supabase/supabase-js";
 import { requireActiveSubscription } from "@/lib/api-auth";
 import {
@@ -27,6 +28,7 @@ export const runtime = "nodejs";
  */
 export async function POST(req: Request) {
   try {
+    requireFeature("dialer");
     const { leadId, phone } = await req.json();
     if (!leadId || !phone) {
       return NextResponse.json(
@@ -49,7 +51,7 @@ export async function POST(req: Request) {
     }
 
     try {
-      await requireActiveSubscription(supabase, user.id);
+      await requireActiveSubscription(supabase, user.id, user.email);
     } catch (e: any) {
       return NextResponse.json(
         { error: e.message },
