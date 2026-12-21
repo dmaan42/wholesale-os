@@ -180,15 +180,12 @@ export default function DrivePage() {
       const blob = await resizePhoto(file);
       setPhotoBlob(blob);
       setPhotoPreview(URL.createObjectURL(blob));
-      // Reset form for the new capture
-      setTags([]);
-      setNotes("");
+      // Preserve anything the user already typed in the manual-entry form.
+      // Picking a photo mid-entry used to wipe the address, tags and notes;
+      // only GPS state resets, and the geocode below only fills fields
+      // that come back non-empty.
       setGps(null);
       setGpsNote("");
-      setStreet("");
-      setCity("");
-      setStateCode("");
-      setZip("");
 
       // Grab GPS, then reverse-geocode to prefill the address.
       setStage("locating");
@@ -206,10 +203,12 @@ export default function DrivePage() {
           });
           const data = await res.json();
           if (res.ok) {
-            setStreet(data.street || "");
-            setCity(data.city || "");
-            setStateCode(data.state || "");
-            setZip(data.zip || "");
+            // Only overwrite a field when the lookup actually found a
+            // value for it, so a partial result can't erase typed input.
+            if (data.street) setStreet(data.street);
+            if (data.city) setCity(data.city);
+            if (data.state) setStateCode(data.state);
+            if (data.zip) setZip(data.zip);
             setGpsNote(
               `📍 GPS ±${Math.round(pos.accuracy)}m` +
                 (data.street ? "" : " — address lookup came up empty, enter it manually")
@@ -304,6 +303,15 @@ export default function DrivePage() {
 
       cancelCapture();
       setSavedFlash("✅ Property saved as a lead");
+      // Show the capture the POST just returned right away. Relying only
+      // on the follow-up list fetch left the list looking empty ("No
+      // properties captured yet") until a manual reload.
+      if (data.capture) {
+        setCaptures((prev) => [
+          data.capture,
+          ...prev.filter((c) => c.id !== data.capture.id),
+        ]);
+      }
       await refresh();
       setTimeout(() => setSavedFlash(""), 4000);
       window.scrollTo({ top: 0, behavior: "smooth" });
