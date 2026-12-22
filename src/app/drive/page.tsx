@@ -175,6 +175,10 @@ export default function DrivePage() {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-picking the same file
     if (!file) return;
+    // Snapshot whatever the user already typed. Nothing in the photo/GPS
+    // flow below may blank a typed field; at the end, any snapshot value
+    // that somehow got lost is restored (blank-fill only, never overwrite).
+    const typed = { street, city, stateCode, zip };
     try {
       setStage("photo");
       const blob = await resizePhoto(file);
@@ -203,12 +207,13 @@ export default function DrivePage() {
           });
           const data = await res.json();
           if (res.ok) {
-            // Only overwrite a field when the lookup actually found a
-            // value for it, so a partial result can't erase typed input.
-            if (data.street) setStreet(data.street);
-            if (data.city) setCity(data.city);
-            if (data.state) setStateCode(data.state);
-            if (data.zip) setZip(data.zip);
+            // Fill BLANK fields only. A geocode result must never replace
+            // or blank out an address the user already typed — a typed
+            // value always wins over the lookup.
+            setStreet((prev) => (prev.trim() ? prev : data.street || prev));
+            setCity((prev) => (prev.trim() ? prev : data.city || prev));
+            setStateCode((prev) => (prev.trim() ? prev : data.state || prev));
+            setZip((prev) => (prev.trim() ? prev : data.zip || prev));
             setGpsNote(
               `📍 GPS ±${Math.round(pos.accuracy)}m` +
                 (data.street ? "" : " — address lookup came up empty, enter it manually")
@@ -228,6 +233,13 @@ export default function DrivePage() {
           "⚠️ Couldn't get GPS (" + (g.message || "denied") + ") — enter the address manually"
         );
       }
+      // Restore any typed field that was lost along the way (e.g. the
+      // form remounting during the GPS wait). Blank-fill only: a field
+      // that currently holds a value is never touched.
+      if (typed.street) setStreet((prev) => prev || typed.street);
+      if (typed.city) setCity((prev) => prev || typed.city);
+      if (typed.stateCode) setStateCode((prev) => prev || typed.stateCode);
+      if (typed.zip) setZip((prev) => prev || typed.zip);
       setStage("ready");
     } catch (e: any) {
       setError(e.message || "Could not process photo");
@@ -570,7 +582,17 @@ export default function DrivePage() {
                     Stand near the property for best GPS accuracy
                   </p>
                 </div>
-              ) : (
+              ) : null}
+              {/* The form stays MOUNTED (just hidden) while the locating
+                  panel shows. Swapping it out used to unmount the inputs
+                  for the whole GPS wait, discarding any field value that
+                  had not been committed to state yet (autofill, in-flight
+                  entry) — the typed address came back empty afterwards. */}
+              <div
+                className={`space-y-4 ${
+                  stage === "locating" || stage === "photo" ? "hidden" : ""
+                }`}
+              >
                 <>
                   {!photoPreview && (
                     <button
@@ -690,7 +712,7 @@ export default function DrivePage() {
                     </button>
                   </div>
                 </>
-              )}
+              </div>
             </div>
           )}
 
