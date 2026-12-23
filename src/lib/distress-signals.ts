@@ -76,6 +76,27 @@ export function normalizeSignals(ids: unknown): string[] {
 }
 
 /**
+ * Canonicalize stored signal values on READ: accept canonical ids and
+ * human-readable labels (any casing), return canonical ids only.
+ * Rows written outside the app's write paths (manual SQL, older
+ * imports) can carry label-form values like "Vacant" or
+ * "Pre-Foreclosure"; without this, the Leads signal filter — which
+ * compares against canonical ids — silently misses those leads even
+ * though the row displays the signal. Unknown values are dropped.
+ */
+export function canonicalizeSignals(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const out: string[] = [];
+  for (const v of values) {
+    if (typeof v !== "string") continue;
+    const sig =
+      BY_ID.get(v) ?? BY_LABEL.get(v.trim().toLowerCase()) ?? null;
+    if (sig && !out.includes(sig.id)) out.push(sig.id);
+  }
+  return out;
+}
+
+/**
  * Map human-readable flag labels (as returned by the property search)
  * back to canonical signal ids.
  */
