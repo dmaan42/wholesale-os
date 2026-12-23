@@ -5,6 +5,7 @@ import Sidebar from "@/components/Sidebar";
 import SubscriptionGate from "@/components/SubscriptionGate";
 import LeadModal from "@/components/LeadModal";
 import { Lead, PIPELINE_STAGES } from "@/lib/types";
+import { DISTRESS_SIGNALS, signalLabel } from "@/lib/distress-signals";
 import { getLeads, addLead, updateLead, deleteLead } from "@/lib/db";
 import { useAuth } from "@/lib/auth";
 import { formatCurrency } from "@/lib/utils";
@@ -14,6 +15,8 @@ import { useRouter } from "next/navigation";
 export default function LeadsPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [search, setSearch] = useState("");
+  const [signalFilter, setSignalFilter] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<"recent" | "stack" | "score">("recent");
   const [selected, setSelected] = useState<Lead | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
@@ -40,12 +43,23 @@ export default function LeadsPage() {
     if (user) refresh();
   }, [user, authLoading, router]);
 
-  const filtered = leads.filter(
-    (l) =>
-      l.address.toLowerCase().includes(search.toLowerCase()) ||
-      l.ownerName.toLowerCase().includes(search.toLowerCase()) ||
-      l.city.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = leads
+    .filter(
+      (l) =>
+        l.address.toLowerCase().includes(search.toLowerCase()) ||
+        l.ownerName.toLowerCase().includes(search.toLowerCase()) ||
+        l.city.toLowerCase().includes(search.toLowerCase())
+    )
+    .filter(
+      (l) => !signalFilter || (l.distressSignals ?? []).includes(signalFilter)
+    )
+    .sort((a, b) => {
+      if (sortMode === "stack")
+        return (b.signalCount ?? 0) - (a.signalCount ?? 0);
+      if (sortMode === "score")
+        return (b.distressScore ?? -1) - (a.distressScore ?? -1);
+      return 0; // "recent" keeps the server order (newest activity first)
+    });
 
   const handleAdd = async () => {
     const newLead = await addLead({
@@ -63,6 +77,11 @@ export default function LeadsPage() {
       repairEstimate: 0,
       offerPrice: 0,
       notes: "",
+      distressSignals: [],
+      distressScore: null,
+      distressScoreVerified: false,
+      followUpBucket: null,
+      followUpStoppedReason: null,
     });
     await refresh();
     setSelected(newLead);
@@ -106,6 +125,46 @@ export default function LeadsPage() {
           </p>
         )}
 
+        {/* List builder: filter by distress signal, sort by stack */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setSignalFilter(null)}
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium ${
+              signalFilter === null
+                ? "border-emerald-500 bg-emerald-500/20 text-emerald-300"
+                : "border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            All signals
+          </button>
+          {DISTRESS_SIGNALS.map((s) => (
+            <button
+              key={s.id}
+              onClick={() =>
+                setSignalFilter(signalFilter === s.id ? null : s.id)
+              }
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${
+                signalFilter === s.id
+                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-300"
+                  : "border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+          <select
+            value={sortMode}
+            onChange={(e) =>
+              setSortMode(e.target.value as "recent" | "stack" | "score")
+            }
+            className="ml-auto rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+          >
+            <option value="recent">Sort: Recent activity</option>
+            <option value="stack">Sort: Most signals stacked</option>
+            <option value="score">Sort: Highest distress score</option>
+          </select>
+        </div>
+
         {loading ? (
           <p className="py-12 text-center text-slate-500">Loading leads…</p>
         ) : (
@@ -115,6 +174,8 @@ export default function LeadsPage() {
               <tr>
                 <th className="px-4 py-3 font-medium">Property</th>
                 <th className="px-4 py-3 font-medium">Owner</th>
+                <th className="px-4 py-3 font-medium">Signals</th>
+                <th className="px-4 py-3 font-medium">Distress</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Offer</th>
                 <th className="px-4 py-3 font-medium">Source</th>
@@ -142,6 +203,48 @@ export default function LeadsPage() {
                     <td className="px-4 py-3">
                       <div className="text-slate-200">{lead.ownerName || "—"}</div>
                       <div className="text-xs text-slate-500">{lead.phone}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {(lead.signalCount ?? 0) > 0 ? (
+                        <div>
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
+                              (lead.signalCount ?? 0) >= 2
+                                ? "bg-red-500/15 text-red-300"
+                                : "bg-amber-500/15 text-amber-300"
+                            }`}
+                          >
+                            {(lead.signalCount ?? 0) >= 2 ? "🔥 " : ""}
+                            {lead.signalCount} signal
+                            {lead.signalCount === 1 ? "" : "s"}
+                          </span>
+                          <div className="mt-1 max-w-[180px] truncate text-xs text-slate-500">
+                            {(lead.distressSignals ?? [])
+                              .map(signalLabel)
+                              .join(", ")}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {lead.distressScore != null ? (
+                        <span className="text-slate-200">
+                          {lead.distressScore}
+                          {lead.distressScoreVerified ? (
+                            <span className="ml-1 text-emerald-400" title="Verified against the property">
+                              ✓
+                            </span>
+                          ) : (
+                            <span className="ml-1 text-slate-500" title="Not yet verified">
+                              ?
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-1 text-xs">

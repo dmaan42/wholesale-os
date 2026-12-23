@@ -715,6 +715,7 @@ const QUICKLIST_LABELS: Record<string, string> = {
   "notice-of-sale": "Notice of Sale",
   "notice-of-lis-pendens": "Lis Pendens",
   "active-auction": "Active Auction",
+  "involuntary-lien": "Involuntary Lien",
   "corporate-owned": "Corporate Owned",
   inherited: "Inherited",
   "tired-landlord": "Tired Landlord",

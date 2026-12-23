@@ -40,6 +40,7 @@ const ALLOWED_DISTRESS = new Set([
   "notice-of-sale",
   "notice-of-lis-pendens",
   "active-auction",
+  "involuntary-lien",
   "corporate-owned",
   "inherited",
   "tired-landlord",
