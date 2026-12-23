@@ -178,26 +178,23 @@ export async function addLead(
     insertRow.recipient_type = lead.recipientType;
   }
   // Brain Phase 1 fields (migration 019) — included only when set.
-  const phase1Keys: string[] = [];
+  // No silent-strip retry for these (PR #36 retest defect): if the
+  // insert errors, the error surfaces instead of the lead saving
+  // without its signals/score.
   if (lead.distressSignals !== undefined) {
     insertRow.distress_signals = normalizeSignals(lead.distressSignals);
-    phase1Keys.push("distress_signals");
   }
   if (lead.distressScore !== undefined) {
     insertRow.distress_score = lead.distressScore;
-    phase1Keys.push("distress_score");
   }
   if (lead.distressScoreVerified !== undefined) {
     insertRow.distress_score_verified = lead.distressScoreVerified;
-    phase1Keys.push("distress_score_verified");
   }
   if (lead.followUpBucket !== undefined) {
     insertRow.follow_up_bucket = lead.followUpBucket;
-    phase1Keys.push("follow_up_bucket");
   }
   if (lead.followUpStoppedReason !== undefined) {
     insertRow.follow_up_stopped_reason = lead.followUpStoppedReason;
-    phase1Keys.push("follow_up_stopped_reason");
   }
   let { data, error } = await sb()
     .from("leads")
@@ -213,19 +210,6 @@ export async function addLead(
     /recipient_type/i.test(error.message || "")
   ) {
     delete insertRow.recipient_type;
-    ({ data, error } = await sb()
-      .from("leads")
-      .insert(insertRow)
-      .select()
-      .single());
-  }
-  // Same tolerance for the migration-019 columns.
-  if (
-    error &&
-    phase1Keys.length > 0 &&
-    /distress_|signal_count|follow_up_/i.test(error.message || "")
-  ) {
-    for (const k of phase1Keys) delete insertRow[k];
     ({ data, error } = await sb()
       .from("leads")
       .insert(insertRow)
@@ -257,27 +241,23 @@ export async function updateLead(
   if (updates.repairEstimate !== undefined) row.repair_estimate = updates.repairEstimate;
   if (updates.offerPrice !== undefined) row.offer_price = updates.offerPrice;
   if (updates.notes !== undefined) row.notes = updates.notes;
-  // Brain Phase 1 fields (migration 019).
-  const phase1Keys: string[] = [];
+  // Brain Phase 1 fields (migration 019). No silent-strip retry for
+  // these (PR #36 retest defect): an error surfaces instead of the
+  // save quietly dropping the signals/score.
   if (updates.distressSignals !== undefined) {
     row.distress_signals = normalizeSignals(updates.distressSignals);
-    phase1Keys.push("distress_signals");
   }
   if (updates.distressScore !== undefined) {
     row.distress_score = updates.distressScore;
-    phase1Keys.push("distress_score");
   }
   if (updates.distressScoreVerified !== undefined) {
     row.distress_score_verified = updates.distressScoreVerified;
-    phase1Keys.push("distress_score_verified");
   }
   if (updates.followUpBucket !== undefined) {
     row.follow_up_bucket = updates.followUpBucket;
-    phase1Keys.push("follow_up_bucket");
   }
   if (updates.followUpStoppedReason !== undefined) {
     row.follow_up_stopped_reason = updates.followUpStoppedReason;
-    phase1Keys.push("follow_up_stopped_reason");
   }
 
   let { data, error } = await sb()
@@ -295,20 +275,6 @@ export async function updateLead(
     /recipient_type/i.test(error.message || "")
   ) {
     delete row.recipient_type;
-    ({ data, error } = await sb()
-      .from("leads")
-      .update(row)
-      .eq("id", id)
-      .select()
-      .single());
-  }
-  // Same tolerance for the migration-019 columns.
-  if (
-    error &&
-    phase1Keys.length > 0 &&
-    /distress_|signal_count|follow_up_/i.test(error.message || "")
-  ) {
-    for (const k of phase1Keys) delete row[k];
     ({ data, error } = await sb()
       .from("leads")
       .update(row)
@@ -368,48 +334,30 @@ export async function addBuyer(
     proof_of_funds: buyer.proofOfFunds,
     notes: buyer.notes,
   };
-  // Structured buy box (migration 020) — only when provided, with the
-  // same pre-migration tolerance as the lead writes.
-  const phase1Keys: string[] = [];
+  // Structured buy box (migration 020) — only when provided. Same
+  // rule as the lead writes: no silent-strip retry (PR #36 retest
+  // defect) — an error surfaces instead of the buyer saving without
+  // its buy box.
   if (buyer.areas !== undefined) {
     insertRow.areas = buyer.areas;
-    phase1Keys.push("areas");
   }
   if (buyer.minPrice !== undefined) {
     insertRow.min_price = buyer.minPrice;
-    phase1Keys.push("min_price");
   }
   if (buyer.maxPrice !== undefined) {
     insertRow.max_price = buyer.maxPrice;
-    phase1Keys.push("max_price");
   }
   if (buyer.propertyTypes !== undefined) {
     insertRow.property_types = buyer.propertyTypes;
-    phase1Keys.push("property_types");
   }
   if (buyer.takesAssignments !== undefined) {
     insertRow.takes_assignments = buyer.takesAssignments;
-    phase1Keys.push("takes_assignments");
   }
-  let { data, error } = await sb()
+  const { data, error } = await sb()
     .from("buyers")
     .insert(insertRow)
     .select()
     .single();
-  if (
-    error &&
-    phase1Keys.length > 0 &&
-    /areas|min_price|max_price|property_types|takes_assignments/i.test(
-      error.message || ""
-    )
-  ) {
-    for (const k of phase1Keys) delete insertRow[k];
-    ({ data, error } = await sb()
-      .from("buyers")
-      .insert(insertRow)
-      .select()
-      .single());
-  }
   if (error || !data) dbError("Failed to add buyer", error);
   return toBuyer(data as BuyerRow);
 }
@@ -992,15 +940,17 @@ export async function generateFollowUpPlan(
   bucket: FollowUpBucket
 ): Promise<FollowUpTask[]> {
   const user_id = await requireUserId();
-  await sb()
+  const { error: cancelError } = await sb()
     .from("follow_up_tasks")
     .update({ status: "canceled" })
     .eq("lead_id", leadId)
     .eq("status", "pending");
-  await sb()
+  if (cancelError) dbError("Failed to create follow-up plan", cancelError);
+  const { error: bucketError } = await sb()
     .from("leads")
     .update({ follow_up_bucket: bucket, follow_up_stopped_reason: null })
     .eq("id", leadId);
+  if (bucketError) dbError("Failed to create follow-up plan", bucketError);
 
   const today = new Date();
   const rows = FOLLOW_UP_DAY_OFFSETS.map((offset, i) => {
@@ -1038,10 +988,11 @@ export async function stopFollowUps(
     .eq("lead_id", leadId)
     .eq("status", "pending");
   if (error) dbError("Failed to stop follow-ups", error);
-  await sb()
+  const { error: leadError } = await sb()
     .from("leads")
     .update({ follow_up_stopped_reason: reason })
     .eq("id", leadId);
+  if (leadError) dbError("Failed to stop follow-ups", leadError);
 }
 
 /**

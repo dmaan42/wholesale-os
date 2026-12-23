@@ -70,18 +70,13 @@ export async function POST(req: Request) {
       );
     }
 
-    let { data, error } = await supabase
+    const { data, error } = await supabase
       .from("leads")
       .insert(rows)
       .select("id");
-    // Pre-migration tolerance: retry without the 019 column.
-    if (error && /distress_signals/i.test(error.message || "")) {
-      rows = buildRows(false);
-      ({ data, error } = await supabase
-        .from("leads")
-        .insert(rows)
-        .select("id"));
-    }
+    // No silent-strip retry for the 019 column (PR #36 retest
+    // defect): an error surfaces instead of the import saving the
+    // leads without their distress signals.
     if (error) throw error;
 
     return NextResponse.json({
