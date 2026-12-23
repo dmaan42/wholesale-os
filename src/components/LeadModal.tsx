@@ -1,8 +1,23 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Lead, LeadStatus, PIPELINE_STAGES } from "@/lib/types";
-import { getCallLogs, type CallLog } from "@/lib/db";
+import {
+  Lead,
+  LeadStatus,
+  PIPELINE_STAGES,
+  FOLLOW_UP_BUCKETS,
+  type FollowUpBucket,
+  type FollowUpTask,
+} from "@/lib/types";
+import {
+  getCallLogs,
+  getFollowUpTasks,
+  generateFollowUpPlan,
+  stopFollowUps,
+  completeFollowUpTask,
+  type CallLog,
+} from "@/lib/db";
+import { DISTRESS_SIGNALS } from "@/lib/distress-signals";
 import { useAuth } from "@/lib/auth";
 
 interface TracePhone {
@@ -78,6 +93,13 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
   const [compsMsg, setCompsMsg] = useState("");
   const [compsData, setCompsData] = useState<CompsData | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Follow-up cadence (Brain Phase 1) — only shown when the operator
+  // has turned the module on (WHOLESALEOS_FEATURE_FOLLOWUPS).
+  const [fuEnabled, setFuEnabled] = useState(false);
+  const [fuTasks, setFuTasks] = useState<FollowUpTask[]>([]);
+  const [fuBucket, setFuBucket] = useState<FollowUpBucket>("needs_time");
+  const [fuMsg, setFuMsg] = useState("");
+  const [fuBusy, setFuBusy] = useState(false);
   const { session } = useAuth();
 
   useEffect(() => {
@@ -89,9 +111,87 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
       setCompsMsg("");
       setCompsData(null);
       setConfirmDelete(false);
+      setFuTasks([]);
+      setFuMsg("");
+      setFuBucket(lead.followUpBucket ?? "needs_time");
       getCallLogs(lead.id).then(setCallLogs).catch(() => {});
+      fetch("/api/features")
+        .then((r) => r.json())
+        .then((d) => {
+          const on = !!d?.features?.followups;
+          setFuEnabled(on);
+          if (on) {
+            getFollowUpTasks(lead.id).then(setFuTasks).catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
   }, [lead, open]);
+
+  const refreshFuTasks = async () => {
+    if (!lead) return;
+    try {
+      setFuTasks(await getFollowUpTasks(lead.id));
+    } catch {
+      /* follow-up tables may not exist yet — leave the list as-is */
+    }
+  };
+
+  const handleGeneratePlan = async () => {
+    if (!lead) return;
+    setFuBusy(true);
+    setFuMsg("");
+    try {
+      const tasks = await generateFollowUpPlan(lead.id, fuBucket);
+      setFuTasks(tasks);
+      setForm((prev) => ({
+        ...prev,
+        followUpBucket: fuBucket,
+        followUpStoppedReason: null,
+      }));
+      setFuMsg(
+        `📅 Plan started: ${tasks.length} follow-ups scheduled (calls and letters, weekly). Nothing sends itself — work them from the Follow-Ups page.`
+      );
+    } catch (e: any) {
+      setFuMsg(e.message || "Could not start the follow-up plan.");
+    } finally {
+      setFuBusy(false);
+    }
+  };
+
+  const handleStopPlan = async () => {
+    if (!lead) return;
+    setFuBusy(true);
+    setFuMsg("");
+    try {
+      await stopFollowUps(lead.id, "manual");
+      setForm((prev) => ({ ...prev, followUpStoppedReason: "manual" }));
+      await refreshFuTasks();
+      setFuMsg("Follow-ups stopped for this lead.");
+    } catch (e: any) {
+      setFuMsg(e.message || "Could not stop follow-ups.");
+    } finally {
+      setFuBusy(false);
+    }
+  };
+
+  const handleTaskOutcome = async (
+    task: FollowUpTask,
+    outcome: "done" | "no_answer" | "replied" | "opt_out" | "skipped"
+  ) => {
+    setFuBusy(true);
+    try {
+      await completeFollowUpTask(task.id, outcome);
+      if (outcome === "replied" || outcome === "opt_out") {
+        setForm((prev) => ({ ...prev, followUpStoppedReason: outcome }));
+      }
+      await refreshFuTasks();
+    } catch (e: any) {
+      setFuMsg(e.message || "Could not update that task.");
+    } finally {
+      setFuBusy(false);
+    }
+  };
 
   const handleCallAI = async () => {
     if (!lead) return;
@@ -444,6 +544,203 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
               onChange={(e) => handleChange("notes", e.target.value)}
             />
           </div>
+
+          {/* Distress signals + per-property score (Brain Phase 1) */}
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">
+              Distress signals{" "}
+              <span className="text-slate-500">
+                ({(form.distressSignals ?? []).length} stacked — more is better)
+              </span>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {DISTRESS_SIGNALS.map((s) => {
+                const active = (form.distressSignals ?? []).includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      const cur = form.distressSignals ?? [];
+                      setForm((prev) => ({
+                        ...prev,
+                        distressSignals: active
+                          ? cur.filter((x) => x !== s.id)
+                          : [...cur, s.id],
+                      }));
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                      active
+                        ? "border-amber-500 bg-amber-500/20 text-amber-300"
+                        : "border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {active ? "✓ " : ""}{s.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Eviction, water shut-off, fire damage and pre-lien come from
+              court and city records — tick them when your records pull
+              shows them for this property.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-400">
+                Distress score (0–100)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                placeholder="Not scored yet"
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                value={form.distressScore ?? ""}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    distressScore:
+                      e.target.value === ""
+                        ? null
+                        : Math.max(0, Math.min(100, Number(e.target.value))),
+                  }))
+                }
+              />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-emerald-500"
+                  checked={!!form.distressScoreVerified}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      distressScoreVerified: e.target.checked,
+                    }))
+                  }
+                />
+                I checked this score against the property
+              </label>
+            </div>
+          </div>
+
+          {/* Follow-up cadence (Brain Phase 1, feature-gated) */}
+          {fuEnabled && (
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+              <label className="mb-2 block text-xs font-medium text-slate-400">
+                Follow-ups — calls &amp; letters only, nothing sends itself
+              </label>
+              {form.followUpStoppedReason ? (
+                <p className="mb-3 text-xs text-amber-300">
+                  Follow-ups stopped: {form.followUpStoppedReason === "replied"
+                    ? "they replied"
+                    : form.followUpStoppedReason === "opt_out"
+                      ? "they opted out"
+                      : form.followUpStoppedReason === "contract"
+                        ? "deal went under contract"
+                        : form.followUpStoppedReason === "dead"
+                          ? "lead marked dead"
+                          : "stopped by hand"}
+                  . Starting a new plan clears this.
+                </p>
+              ) : null}
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <select
+                  value={fuBucket}
+                  onChange={(e) => setFuBucket(e.target.value as FollowUpBucket)}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                >
+                  {FOLLOW_UP_BUCKETS.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleGeneratePlan}
+                  disabled={fuBusy}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {fuTasks.some((t) => t.status === "pending")
+                    ? "Restart plan"
+                    : "Start follow-up plan"}
+                </button>
+                {fuTasks.some((t) => t.status === "pending") && (
+                  <button
+                    type="button"
+                    onClick={handleStopPlan}
+                    disabled={fuBusy}
+                    className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Stop follow-ups
+                  </button>
+                )}
+              </div>
+              {fuMsg && <p className="mb-2 text-xs text-slate-400">{fuMsg}</p>}
+              {fuTasks.length > 0 && (
+                <div className="space-y-1.5">
+                  {fuTasks.map((t) => (
+                    <div
+                      key={t.id}
+                      className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-800/60 px-3 py-2 text-xs"
+                    >
+                      <span>{t.kind === "call" ? "📞" : "✉️"}</span>
+                      <span className="font-medium text-slate-200">
+                        {t.dueDate}
+                      </span>
+                      <span className="flex-1 text-slate-400">{t.note}</span>
+                      {t.status === "pending" ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={fuBusy}
+                            onClick={() => handleTaskOutcome(t, "done")}
+                            className="rounded bg-slate-700 px-2 py-1 text-slate-200 hover:bg-slate-600 disabled:opacity-50"
+                          >
+                            Done
+                          </button>
+                          <button
+                            type="button"
+                            disabled={fuBusy}
+                            onClick={() => handleTaskOutcome(t, "replied")}
+                            className="rounded bg-emerald-600/30 px-2 py-1 text-emerald-300 hover:bg-emerald-600/50 disabled:opacity-50"
+                          >
+                            They replied
+                          </button>
+                          <button
+                            type="button"
+                            disabled={fuBusy}
+                            onClick={() => handleTaskOutcome(t, "opt_out")}
+                            className="rounded bg-red-600/20 px-2 py-1 text-red-300 hover:bg-red-600/40 disabled:opacity-50"
+                          >
+                            Opted out
+                          </button>
+                          <button
+                            type="button"
+                            disabled={fuBusy}
+                            onClick={() => handleTaskOutcome(t, "skipped")}
+                            className="rounded bg-slate-800 px-2 py-1 text-slate-400 hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            Skip
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">
+                          {t.status}
+                          {t.outcome ? ` · ${t.outcome}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {compsMsg && (
             <p className="text-xs text-slate-400">{compsMsg}</p>

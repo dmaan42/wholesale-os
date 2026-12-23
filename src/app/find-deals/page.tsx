@@ -23,6 +23,7 @@ const DISTRESS_OPTIONS = [
   { label: "Pre-Foreclosure", value: "preforeclosure" },
   { label: "Tax Delinquent", value: "tax-default" },
   { label: "Notice of Default", value: "notice-of-default" },
+  { label: "Involuntary Lien", value: "involuntary-lien" },
   { label: "High Equity", value: "high-equity" },
   { label: "Inherited", value: "inherited" },
   { label: "Tired Landlord", value: "tired-landlord" },
@@ -86,6 +87,7 @@ export default function FindDealsPage() {
   const [searching, setSearching] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   const [properties, setProperties] = useState<FoundProperty[]>([]);
+  const [sortStacked, setSortStacked] = useState(false);
   const [billedRecords, setBilledRecords] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [error, setError] = useState("");
@@ -343,6 +345,13 @@ export default function FindDealsPage() {
               })}
             </div>
 
+            <p className="mb-6 -mt-3 text-xs text-slate-500">
+              Eviction, water shut-off, fire damage and pre-lien lists come
+              from court and city records, not this database — tag them on a
+              lead (Leads → open the lead → Distress signals) and they count
+              toward its stack score.
+            </p>
+
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-widest text-slate-400">
               Listing status
             </h2>
@@ -475,9 +484,27 @@ export default function FindDealsPage() {
                     <span className="text-sm text-slate-500">
                       {selected.size} selected
                     </span>
+                    <button
+                      onClick={() => setSortStacked((v) => !v)}
+                      className={`ml-auto rounded-full border px-3 py-1 text-xs font-medium ${
+                        sortStacked
+                          ? "border-amber-500 bg-amber-500/20 text-amber-300"
+                          : "border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {sortStacked ? "✓ " : ""}Most stacked first
+                    </button>
                   </div>
                   <div className="space-y-3">
-                    {properties.map((p, i) => (
+                    {(sortStacked
+                      ? properties
+                          .map((p, i) => ({ p, i }))
+                          .sort(
+                            (a, b) =>
+                              b.p.distressFlags.length - a.p.distressFlags.length
+                          )
+                      : properties.map((p, i) => ({ p, i }))
+                    ).map(({ p, i }) => (
                       <label
                         key={i}
                         className={`flex cursor-pointer items-start gap-4 rounded-xl border p-4 transition-colors ${
@@ -512,6 +539,11 @@ export default function FindDealsPage() {
                             {p.listingStatus && (
                               <span className="rounded bg-slate-800 px-2 py-1 text-slate-300">
                                 {p.listingStatus}
+                              </span>
+                            )}
+                            {p.distressFlags.length >= 2 && (
+                              <span className="rounded bg-red-500/15 px-2 py-1 font-semibold text-red-300">
+                                🔥 {p.distressFlags.length} signals stacked
                               </span>
                             )}
                             {p.distressFlags.map((f) => (

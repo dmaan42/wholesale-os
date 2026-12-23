@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireFeature } from "@/lib/feature-flags";
 import { requireApiUser, requireActiveSubscription } from "@/lib/api-auth";
+import { signalIdsFromLabels } from "@/lib/distress-signals";
 
 export const runtime = "nodejs";
 
@@ -39,22 +40,29 @@ export async function POST(req: Request) {
       );
     }
 
-    const rows = properties
-      .filter((p) => p && String(p.street || "").trim())
-      .map((p) => ({
-        user_id: user.id,
-        address: String(p.street || "").trim(),
-        city: String(p.city || "").trim(),
-        state: String(p.state || "").trim(),
-        zip: String(p.zip || "").trim(),
-        owner_name: String(p.ownerName || "").trim(),
-        status: "new",
-        source: "Find Deals (BatchData)",
-        notes: Array.isArray(p.distressFlags) && p.distressFlags.length > 0
-          ? `Distress: ${p.distressFlags.join(", ")}`
-          : "",
-      }));
+    const buildRows = (withSignals: boolean) =>
+      properties
+        .filter((p) => p && String(p.street || "").trim())
+        .map((p) => ({
+          user_id: user.id,
+          address: String(p.street || "").trim(),
+          city: String(p.city || "").trim(),
+          state: String(p.state || "").trim(),
+          zip: String(p.zip || "").trim(),
+          owner_name: String(p.ownerName || "").trim(),
+          status: "new",
+          source: "Find Deals (BatchData)",
+          notes: Array.isArray(p.distressFlags) && p.distressFlags.length > 0
+            ? `Distress: ${p.distressFlags.join(", ")}`
+            : "",
+          // Structured signals (migration 019) alongside the note, so
+          // the lead carries a real super-stack count, not just text.
+          ...(withSignals
+            ? { distress_signals: signalIdsFromLabels(p.distressFlags) }
+            : {}),
+        }));
 
+    let rows = buildRows(true);
     if (rows.length === 0) {
       return NextResponse.json(
         { error: "No valid properties to save." },
@@ -62,10 +70,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("leads")
       .insert(rows)
       .select("id");
+    // Pre-migration tolerance: retry without the 019 column.
+    if (error && /distress_signals/i.test(error.message || "")) {
+      rows = buildRows(false);
+      ({ data, error } = await supabase
+        .from("leads")
+        .insert(rows)
+        .select("id"));
+    }
     if (error) throw error;
 
     return NextResponse.json({

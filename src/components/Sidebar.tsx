@@ -12,6 +12,7 @@ const navItems = [
   { href: "/find-deals", label: "Find Deals", icon: "🎯" },
   { href: "/drive", label: "Drive", icon: "🚗" },
   { href: "/leads", label: "Leads", icon: "👥" },
+  { href: "/follow-ups", label: "Follow-Ups", icon: "🔁", feature: "followups" },
   { href: "/campaigns", label: "Campaigns", icon: "📞" },
   { href: "/email", label: "Email", icon: "📧" },
   { href: "/sms", label: "SMS", icon: "📱" },
@@ -19,9 +20,10 @@ const navItems = [
   { href: "/call-history", label: "Call History", icon: "🎙️" },
   { href: "/analyzer", label: "Deal Analyzer", icon: "🧮" },
   { href: "/buyers", label: "Cash Buyers", icon: "🏢" },
+  { href: "/dispo", label: "Dispo Board", icon: "🤝", feature: "dispo" },
   { href: "/contracts", label: "Contracts", icon: "📄" },
   { href: "/settings", label: "Settings", icon: "⚙️" },
-];
+] as const;
 
 function planLabel(status: string, createdAt: string): string {
   const s = status.toLowerCase();
@@ -41,6 +43,22 @@ export default function Sidebar() {
   // Null until the real profile loads, so we never claim a plan we
   // have not verified (this badge used to hardcode "Pro Plan").
   const [plan, setPlan] = useState<string | null>(null);
+  // Optional modules the operator has turned on (server env flags via
+  // /api/features). Feature-gated nav items stay hidden until enabled.
+  const [features, setFeatures] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/features")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && d?.features) setFeatures(d.features);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setPlan(null);
@@ -88,7 +106,13 @@ export default function Sidebar() {
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-4">
-          {navItems.map((item) => {
+          {navItems
+            .filter(
+              (item) =>
+                !("feature" in item && item.feature) ||
+                features[item.feature as string]
+            )
+            .map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
             return (
               <Link

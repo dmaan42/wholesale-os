@@ -4,7 +4,14 @@ import { getSupabase } from "./supabase";
 function sb() {
   return getSupabase();
 }
-import type { Lead, Buyer, LeadStatus } from "./types";
+import type {
+  Lead,
+  Buyer,
+  LeadStatus,
+  FollowUpBucket,
+  FollowUpTask,
+} from "./types";
+import { normalizeSignals } from "./distress-signals";
 
 /* ------------------------------------------------------------------ */
 /* Row mappers: Supabase uses snake_case, the app uses camelCase.      */
@@ -23,6 +30,12 @@ interface LeadRow {
   email: string | null;
   motivation: string | null;
   distress_reason?: string | null;
+  distress_signals?: string[] | null;
+  signal_count?: number | null;
+  distress_score?: number | null;
+  distress_score_verified?: boolean | null;
+  follow_up_bucket?: string | null;
+  follow_up_stopped_reason?: string | null;
   status: string | null;
   source: string | null;
   arv: number | null;
@@ -48,6 +61,11 @@ interface BuyerRow {
   preferred_areas: string | null;
   proof_of_funds: boolean | null;
   notes: string | null;
+  areas?: string[] | null;
+  min_price?: number | null;
+  max_price?: number | null;
+  property_types?: string[] | null;
+  takes_assignments?: boolean | null;
   created_at: string;
 }
 
@@ -67,6 +85,14 @@ function toLead(r: LeadRow): Lead {
     email: r.email ?? "",
     motivation: r.motivation ?? "",
     distressReason: r.distress_reason ?? "",
+    distressSignals: r.distress_signals ?? [],
+    signalCount:
+      r.signal_count ??
+      (Array.isArray(r.distress_signals) ? r.distress_signals.length : 0),
+    distressScore: r.distress_score ?? null,
+    distressScoreVerified: r.distress_score_verified ?? false,
+    followUpBucket: (r.follow_up_bucket as Lead["followUpBucket"]) ?? null,
+    followUpStoppedReason: r.follow_up_stopped_reason ?? null,
     status: (r.status as LeadStatus) ?? "new",
     source: r.source ?? "",
     arv: Number(r.arv) || 0,
@@ -93,6 +119,11 @@ function toBuyer(r: BuyerRow): Buyer {
     preferredAreas: r.preferred_areas ?? "",
     proofOfFunds: r.proof_of_funds ?? false,
     notes: r.notes ?? "",
+    areas: r.areas ?? [],
+    minPrice: r.min_price == null ? null : Number(r.min_price),
+    maxPrice: r.max_price == null ? null : Number(r.max_price),
+    propertyTypes: r.property_types ?? [],
+    takesAssignments: r.takes_assignments ?? false,
     createdAt: r.created_at,
   };
 }
@@ -146,6 +177,28 @@ export async function addLead(
   if (lead.recipientType !== undefined) {
     insertRow.recipient_type = lead.recipientType;
   }
+  // Brain Phase 1 fields (migration 019) — included only when set.
+  const phase1Keys: string[] = [];
+  if (lead.distressSignals !== undefined) {
+    insertRow.distress_signals = normalizeSignals(lead.distressSignals);
+    phase1Keys.push("distress_signals");
+  }
+  if (lead.distressScore !== undefined) {
+    insertRow.distress_score = lead.distressScore;
+    phase1Keys.push("distress_score");
+  }
+  if (lead.distressScoreVerified !== undefined) {
+    insertRow.distress_score_verified = lead.distressScoreVerified;
+    phase1Keys.push("distress_score_verified");
+  }
+  if (lead.followUpBucket !== undefined) {
+    insertRow.follow_up_bucket = lead.followUpBucket;
+    phase1Keys.push("follow_up_bucket");
+  }
+  if (lead.followUpStoppedReason !== undefined) {
+    insertRow.follow_up_stopped_reason = lead.followUpStoppedReason;
+    phase1Keys.push("follow_up_stopped_reason");
+  }
   let { data, error } = await sb()
     .from("leads")
     .insert(insertRow)
@@ -160,6 +213,19 @@ export async function addLead(
     /recipient_type/i.test(error.message || "")
   ) {
     delete insertRow.recipient_type;
+    ({ data, error } = await sb()
+      .from("leads")
+      .insert(insertRow)
+      .select()
+      .single());
+  }
+  // Same tolerance for the migration-019 columns.
+  if (
+    error &&
+    phase1Keys.length > 0 &&
+    /distress_|signal_count|follow_up_/i.test(error.message || "")
+  ) {
+    for (const k of phase1Keys) delete insertRow[k];
     ({ data, error } = await sb()
       .from("leads")
       .insert(insertRow)
@@ -191,6 +257,28 @@ export async function updateLead(
   if (updates.repairEstimate !== undefined) row.repair_estimate = updates.repairEstimate;
   if (updates.offerPrice !== undefined) row.offer_price = updates.offerPrice;
   if (updates.notes !== undefined) row.notes = updates.notes;
+  // Brain Phase 1 fields (migration 019).
+  const phase1Keys: string[] = [];
+  if (updates.distressSignals !== undefined) {
+    row.distress_signals = normalizeSignals(updates.distressSignals);
+    phase1Keys.push("distress_signals");
+  }
+  if (updates.distressScore !== undefined) {
+    row.distress_score = updates.distressScore;
+    phase1Keys.push("distress_score");
+  }
+  if (updates.distressScoreVerified !== undefined) {
+    row.distress_score_verified = updates.distressScoreVerified;
+    phase1Keys.push("distress_score_verified");
+  }
+  if (updates.followUpBucket !== undefined) {
+    row.follow_up_bucket = updates.followUpBucket;
+    phase1Keys.push("follow_up_bucket");
+  }
+  if (updates.followUpStoppedReason !== undefined) {
+    row.follow_up_stopped_reason = updates.followUpStoppedReason;
+    phase1Keys.push("follow_up_stopped_reason");
+  }
 
   let { data, error } = await sb()
     .from("leads")
@@ -214,11 +302,38 @@ export async function updateLead(
       .select()
       .single());
   }
+  // Same tolerance for the migration-019 columns.
+  if (
+    error &&
+    phase1Keys.length > 0 &&
+    /distress_|signal_count|follow_up_/i.test(error.message || "")
+  ) {
+    for (const k of phase1Keys) delete row[k];
+    ({ data, error } = await sb()
+      .from("leads")
+      .update(row)
+      .eq("id", id)
+      .select()
+      .single());
+  }
   if (error) {
     if (error.code === "PGRST116") return null;
     dbError("Failed to update lead", error);
   }
-  return toLead(data as LeadRow);
+  const saved = toLead(data as LeadRow);
+  // Stop rule: a lead that reaches contract (or dies) leaves the
+  // follow-up cadence automatically. Best-effort — the follow-up
+  // tables may not exist yet on a pre-migration database.
+  if (
+    updates.status === "under_contract" ||
+    updates.status === "assigned" ||
+    updates.status === "closed"
+  ) {
+    stopFollowUps(id, "contract").catch(() => {});
+  } else if (updates.status === "dead") {
+    stopFollowUps(id, "dead").catch(() => {});
+  }
+  return saved;
 }
 
 export async function deleteLead(id: string): Promise<void> {
@@ -243,20 +358,58 @@ export async function addBuyer(
   buyer: Omit<Buyer, "id" | "createdAt">
 ): Promise<Buyer> {
   const user_id = await requireUserId();
-  const { data, error } = await sb()
+  const insertRow: Record<string, unknown> = {
+    user_id,
+    name: buyer.name,
+    phone: buyer.phone,
+    email: buyer.email,
+    buy_box: buyer.buyBox,
+    preferred_areas: buyer.preferredAreas,
+    proof_of_funds: buyer.proofOfFunds,
+    notes: buyer.notes,
+  };
+  // Structured buy box (migration 020) — only when provided, with the
+  // same pre-migration tolerance as the lead writes.
+  const phase1Keys: string[] = [];
+  if (buyer.areas !== undefined) {
+    insertRow.areas = buyer.areas;
+    phase1Keys.push("areas");
+  }
+  if (buyer.minPrice !== undefined) {
+    insertRow.min_price = buyer.minPrice;
+    phase1Keys.push("min_price");
+  }
+  if (buyer.maxPrice !== undefined) {
+    insertRow.max_price = buyer.maxPrice;
+    phase1Keys.push("max_price");
+  }
+  if (buyer.propertyTypes !== undefined) {
+    insertRow.property_types = buyer.propertyTypes;
+    phase1Keys.push("property_types");
+  }
+  if (buyer.takesAssignments !== undefined) {
+    insertRow.takes_assignments = buyer.takesAssignments;
+    phase1Keys.push("takes_assignments");
+  }
+  let { data, error } = await sb()
     .from("buyers")
-    .insert({
-      user_id,
-      name: buyer.name,
-      phone: buyer.phone,
-      email: buyer.email,
-      buy_box: buyer.buyBox,
-      preferred_areas: buyer.preferredAreas,
-      proof_of_funds: buyer.proofOfFunds,
-      notes: buyer.notes,
-    })
+    .insert(insertRow)
     .select()
     .single();
+  if (
+    error &&
+    phase1Keys.length > 0 &&
+    /areas|min_price|max_price|property_types|takes_assignments/i.test(
+      error.message || ""
+    )
+  ) {
+    for (const k of phase1Keys) delete insertRow[k];
+    ({ data, error } = await sb()
+      .from("buyers")
+      .insert(insertRow)
+      .select()
+      .single());
+  }
   if (error || !data) dbError("Failed to add buyer", error);
   return toBuyer(data as BuyerRow);
 }
@@ -767,3 +920,150 @@ export async function getSkipTraceUsageThisMonth(): Promise<SkipTraceUsage> {
 
 /** @deprecated Use blandConnected instead. Kept for backwards compat. */
 export const vapiConnected = blandConnected;
+
+/* ------------------------------------------------------------------ */
+/* Follow-up cadence (Brain Phase 1)                                   */
+/*                                                                     */
+/* Tasks only: a plan creates call/mail to-dos on a weekly rhythm.     */
+/* Nothing here sends a call, text or email — the user works the       */
+/* list by hand. Stop rules: a reply, an opt-out, a signed contract    */
+/* or a dead lead cancels everything still pending.                    */
+/* ------------------------------------------------------------------ */
+
+interface FollowUpTaskRow {
+  id: string;
+  lead_id: string;
+  kind: string | null;
+  due_date: string;
+  note: string | null;
+  status: string | null;
+  outcome: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+function toFollowUpTask(r: FollowUpTaskRow): FollowUpTask {
+  return {
+    id: r.id,
+    leadId: r.lead_id,
+    kind: r.kind === "mail" ? "mail" : "call",
+    dueDate: r.due_date,
+    note: r.note ?? "",
+    status: (r.status as FollowUpTask["status"]) ?? "pending",
+    outcome: r.outcome,
+    createdAt: r.created_at,
+    completedAt: r.completed_at,
+  };
+}
+
+export async function getFollowUpTasks(
+  leadId?: string
+): Promise<FollowUpTask[]> {
+  let q = sb()
+    .from("follow_up_tasks")
+    .select("*")
+    .order("due_date", { ascending: true });
+  if (leadId) q = q.eq("lead_id", leadId);
+  const { data, error } = await q;
+  if (error) dbError("Failed to load follow-up tasks", error);
+  return ((data ?? []) as FollowUpTaskRow[]).map(toFollowUpTask);
+}
+
+/** Day offsets for an 8-touch weekly cadence (call and mail alternate). */
+const FOLLOW_UP_DAY_OFFSETS = [2, 9, 16, 23, 30, 37, 44, 51];
+
+function followUpNote(kind: "call" | "mail", bucket: FollowUpBucket): string {
+  const why =
+    bucket === "price_too_high"
+      ? "They liked it but the price was too high — check whether anything changed."
+      : bucket === "needs_time"
+        ? "They needed more time — check in like you promised."
+        : "They went quiet — one more try to reach them.";
+  return kind === "call" ? `Follow-up call. ${why}` : `Follow-up letter. ${why}`;
+}
+
+/**
+ * Start (or restart) the follow-up cadence for a lead: cancels any
+ * pending tasks, stamps the bucket on the lead, and lays out eight
+ * weekly touches alternating call / mail, starting with a call.
+ */
+export async function generateFollowUpPlan(
+  leadId: string,
+  bucket: FollowUpBucket
+): Promise<FollowUpTask[]> {
+  const user_id = await requireUserId();
+  await sb()
+    .from("follow_up_tasks")
+    .update({ status: "canceled" })
+    .eq("lead_id", leadId)
+    .eq("status", "pending");
+  await sb()
+    .from("leads")
+    .update({ follow_up_bucket: bucket, follow_up_stopped_reason: null })
+    .eq("id", leadId);
+
+  const today = new Date();
+  const rows = FOLLOW_UP_DAY_OFFSETS.map((offset, i) => {
+    const kind = i % 2 === 0 ? "call" : "mail";
+    const due = new Date(today);
+    due.setDate(due.getDate() + offset);
+    return {
+      user_id,
+      lead_id: leadId,
+      kind,
+      due_date: due.toISOString().slice(0, 10),
+      note: followUpNote(kind, bucket),
+      status: "pending",
+    };
+  });
+  const { data, error } = await sb()
+    .from("follow_up_tasks")
+    .insert(rows)
+    .select();
+  if (error) dbError("Failed to create follow-up plan", error);
+  return ((data ?? []) as FollowUpTaskRow[]).map(toFollowUpTask);
+}
+
+/**
+ * Cancel every pending task for a lead and record why the cadence
+ * stopped ('replied' | 'opt_out' | 'contract' | 'dead' | 'manual').
+ */
+export async function stopFollowUps(
+  leadId: string,
+  reason: string
+): Promise<void> {
+  const { error } = await sb()
+    .from("follow_up_tasks")
+    .update({ status: "canceled" })
+    .eq("lead_id", leadId)
+    .eq("status", "pending");
+  if (error) dbError("Failed to stop follow-ups", error);
+  await sb()
+    .from("leads")
+    .update({ follow_up_stopped_reason: reason })
+    .eq("id", leadId);
+}
+
+/**
+ * Mark one task done (or skipped). Recording a reply or an opt-out
+ * stops the rest of the cadence for that lead, per the stop rules.
+ */
+export async function completeFollowUpTask(
+  taskId: string,
+  outcome: "done" | "no_answer" | "replied" | "opt_out" | "skipped"
+): Promise<void> {
+  const { data, error } = await sb()
+    .from("follow_up_tasks")
+    .update({
+      status: outcome === "skipped" ? "skipped" : "done",
+      outcome,
+      completed_at: new Date().toISOString(),
+    })
+    .eq("id", taskId)
+    .select("lead_id")
+    .single();
+  if (error || !data) dbError("Failed to update follow-up task", error);
+  if (outcome === "replied" || outcome === "opt_out") {
+    await stopFollowUps(data.lead_id as string, outcome);
+  }
+}
