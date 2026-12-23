@@ -70,8 +70,10 @@ interface Props {
   lead: Lead | null;
   open: boolean;
   onClose: () => void;
-  onSave: (lead: Lead) => void;
-  onDelete: (id: string) => void;
+  /** Must reject on failure: the modal stays open and shows the error
+   * instead of closing over an unsaved change. */
+  onSave: (lead: Lead) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }
 
 export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Props) {
@@ -93,6 +95,9 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
   const [compsMsg, setCompsMsg] = useState("");
   const [compsData, setCompsData] = useState<CompsData | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [saveError, setSaveError] = useState("");
   // Follow-up cadence (Brain Phase 1) — only shown when the operator
   // has turned the module on (WHOLESALEOS_FEATURE_FOLLOWUPS).
   const [fuEnabled, setFuEnabled] = useState(false);
@@ -111,6 +116,7 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
       setCompsMsg("");
       setCompsData(null);
       setConfirmDelete(false);
+      setSaveError("");
       setFuTasks([]);
       setFuMsg("");
       setFuBucket(lead.followUpBucket ?? "needs_time");
@@ -379,9 +385,38 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
     setForm((prev) => ({ ...prev, [field]: value }));
   };
 
-  const handleSave = () => {
-    onSave({ ...lead, ...form } as Lead);
-    onClose();
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave({ ...lead, ...form } as Lead);
+      onClose();
+    } catch (e: any) {
+      // Stay open with the error visible — closing here used to make a
+      // failed save indistinguishable from a successful one.
+      setSaveError(e.message || "Could not save this lead.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      setTimeout(() => setConfirmDelete(false), 5000);
+      return;
+    }
+    setDeleting(true);
+    setSaveError("");
+    try {
+      await onDelete(lead.id);
+      onClose();
+    } catch (e: any) {
+      setConfirmDelete(false);
+      setSaveError(e.message || "Could not delete this lead.");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -916,23 +951,25 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
         {callMsg && (
           <p className="px-6 pt-1 text-xs text-slate-400">{callMsg}</p>
         )}
+        {saveError && (
+          <p className="mx-6 mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            {saveError}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-3 border-t border-slate-700 px-6 py-4">
           <div className="flex items-center gap-2">
             <button
-              onClick={() => {
-                if (confirmDelete) {
-                  onDelete(lead.id);
-                  onClose();
-                } else {
-                  setConfirmDelete(true);
-                  setTimeout(() => setConfirmDelete(false), 5000);
-                }
-              }}
-              className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-red-500/10 ${
+              onClick={handleDelete}
+              disabled={deleting}
+              className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-red-500/10 disabled:opacity-60 ${
                 confirmDelete ? "bg-red-500/20 font-semibold text-red-300" : "text-red-400"
               }`}
             >
-              {confirmDelete ? "⚠️ Click again to confirm delete" : "🗑️ Delete"}
+              {deleting
+                ? "Deleting…"
+                : confirmDelete
+                  ? "⚠️ Click again to confirm delete"
+                  : "🗑️ Delete"}
             </button>
             <button
               onClick={handleCallAI}
@@ -972,9 +1009,10 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
             </button>
             <button
               onClick={handleSave}
-              className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+              disabled={saving}
+              className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
             >
-              💾 Save Changes
+              {saving ? "Saving…" : "💾 Save Changes"}
             </button>
           </div>
         </div>
