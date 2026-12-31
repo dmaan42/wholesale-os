@@ -62,27 +62,36 @@ export default function LeadsPage() {
     });
 
   const handleAdd = async () => {
-    const newLead = await addLead({
-      address: "",
-      city: "",
-      state: "",
-      zip: "",
-      ownerName: "",
-      phone: "",
-      email: "",
-      motivation: "",
-      status: "new",
-      source: "Manual",
-      arv: 0,
-      repairEstimate: 0,
-      offerPrice: 0,
-      notes: "",
-      distressSignals: [],
-      distressScore: null,
-      distressScoreVerified: false,
-      followUpBucket: null,
-      followUpStoppedReason: null,
-    });
+    setPageError("");
+    let newLead: Lead;
+    try {
+      newLead = await addLead({
+        address: "",
+        city: "",
+        state: "",
+        zip: "",
+        ownerName: "",
+        phone: "",
+        email: "",
+        motivation: "",
+        status: "new",
+        source: "Manual",
+        arv: 0,
+        repairEstimate: 0,
+        offerPrice: 0,
+        notes: "",
+        distressSignals: [],
+        distressScore: null,
+        distressScoreVerified: false,
+        followUpBucket: null,
+        followUpStoppedReason: null,
+      });
+    } catch (e: any) {
+      // Previously an unhandled rejection: the button looked dead and
+      // no lead (or error) ever appeared.
+      setPageError(e.message || "Failed to add lead");
+      return;
+    }
     await refresh();
     setSelected(newLead);
     setModalOpen(true);

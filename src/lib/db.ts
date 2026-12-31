@@ -11,7 +11,7 @@ import type {
   FollowUpBucket,
   FollowUpTask,
 } from "./types";
-import { normalizeSignals } from "./distress-signals";
+import { normalizeSignals, canonicalizeSignals } from "./distress-signals";
 
 /* ------------------------------------------------------------------ */
 /* Row mappers: Supabase uses snake_case, the app uses camelCase.      */
@@ -70,6 +70,11 @@ interface BuyerRow {
 }
 
 function toLead(r: LeadRow): Lead {
+  // Canonicalize on read so label-form values stored outside the app
+  // (manual SQL, older imports) still match the id-based signal
+  // filter, chips and counts. signalCount follows the canonical list:
+  // the super-stack score is the number of *recognized* signals.
+  const signals = canonicalizeSignals(r.distress_signals);
   return {
     id: r.id,
     address: r.address ?? "",
@@ -85,10 +90,10 @@ function toLead(r: LeadRow): Lead {
     email: r.email ?? "",
     motivation: r.motivation ?? "",
     distressReason: r.distress_reason ?? "",
-    distressSignals: r.distress_signals ?? [],
-    signalCount:
-      r.signal_count ??
-      (Array.isArray(r.distress_signals) ? r.distress_signals.length : 0),
+    distressSignals: signals,
+    signalCount: Array.isArray(r.distress_signals)
+      ? signals.length
+      : (r.signal_count ?? 0),
     distressScore: r.distress_score ?? null,
     distressScoreVerified: r.distress_score_verified ?? false,
     followUpBucket: (r.follow_up_bucket as Lead["followUpBucket"]) ?? null,
