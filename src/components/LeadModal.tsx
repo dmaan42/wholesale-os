@@ -402,8 +402,12 @@ export default function LeadModal({ lead, open, onClose, onSave, onDelete }: Pro
 
   const handleDelete = async () => {
     if (!confirmDelete) {
+      // Arm the confirmation and leave it armed until the modal closes
+      // or the delete runs. This used to auto-reset after 5 seconds,
+      // which silently swallowed the confirm click for anyone who
+      // paused to read the warning (staging retest, 2026-12-31: five
+      // in-app delete attempts "did nothing" for exactly this reason).
       setConfirmDelete(true);
-      setTimeout(() => setConfirmDelete(false), 5000);
       return;
     }
     setDeleting(true);
