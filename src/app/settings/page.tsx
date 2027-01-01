@@ -145,6 +145,13 @@ export default function SettingsPage() {
   const mailConnected = lobConnected(profile);
   const smsConnected = twilioSmsConnected(profile);
   const access = hasActiveAccess(profile);
+  // A paying subscriber is one whose Stripe status is "active". Everyone
+  // else — free trial, trialing, past due, canceled, or trial ended — must
+  // keep a working Subscribe button. Gating the button on `access` hid it
+  // from trial accounts (access is true during the trial), which left
+  // trial users with no way to convert.
+  const isSubscribed =
+    (profile?.subscriptionStatus || "").toLowerCase() === "active";
 
   const startCheckout = async () => {
     setCheckoutLoading(true);
@@ -473,7 +480,7 @@ export default function SettingsPage() {
                 </li>
               ))}
             </ul>
-            {!access && (
+            {profile && !isSubscribed && (
               <button
                 onClick={startCheckout}
                 disabled={checkoutLoading}
