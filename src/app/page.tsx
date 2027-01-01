@@ -100,6 +100,7 @@ export default function HomePage() {
                 "Contract templates",
                 "Lead capture forms",
                 "Priority support",
+                "Bonus: Muse AI agent invite (below)",
                 "All future features included",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2">
@@ -115,6 +116,33 @@ export default function HomePage() {
               Start Free 14-Day Trial
             </Link>
           </div>
+        </div>
+      </section>
+
+      <section className="border-t border-slate-800 bg-slate-900/50 py-20">
+        <div className="mx-auto max-w-6xl px-6 text-center">
+          <div className="mb-6 text-4xl">🤖</div>
+          <h2 className="mb-4 text-3xl font-bold">Bonus perk: your own AI agent</h2>
+          <p className="mx-auto mb-8 max-w-2xl text-slate-400">
+            WholesaleOS pairs with Muse, a personal AI agent that helps you work
+            your leads, prep your calls, and keep follow-ups moving. Sign up with
+            our invite link, then redeem code{" "}
+            <span className="font-mono font-semibold text-emerald-400">GPLCF2</span>{" "}
+            in Settings within 48 hours of joining — and we&apos;ll both get
+            1 billion Muse tokens.
+          </p>
+          <a
+            href="https://muse.ai/join"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block rounded-lg bg-emerald-600 px-8 py-3.5 text-base font-semibold text-white hover:bg-emerald-500"
+          >
+            Get Muse with our invite →
+          </a>
+          <p className="mt-4 text-sm text-slate-500">
+            Muse is a separate account with Meta — free to join, and not included
+            in your WholesaleOS subscription.
+          </p>
         </div>
       </section>
 
